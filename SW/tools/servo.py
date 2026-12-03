@@ -1,4 +1,4 @@
-"""Send servo commands to the mechanical-switch firmware over the USB serial port.
+"""Send servo commands to the light-switch-flipper firmware over the USB serial port.
 
 Each command is one text line; the firmware answers with one line starting
 with "ok" or "err".

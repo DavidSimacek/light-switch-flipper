@@ -1,4 +1,4 @@
-# mechanical-switch firmware
+# light-switch-flipper firmware
 
 Zephyr RTOS firmware for the light-switch actuator: a **Seeed XIAO nRF52840**
 (Zephyr board: `xiao_ble`) driving an **SG90** servo, built against
@@ -20,12 +20,12 @@ outside that range.
 ## Prerequisites
 
 - Zephyr SDK 1.0.1+ installed (cross-compiler toolchain + host tools)
-- Python venv with `west` installed, at the workspace root (`MechanicalSwitch/`,
+- Python venv with `west` installed, at the workspace root (`light-switch-flipper/`,
   one level above this folder)
 - Zephyr source + modules fetched into the workspace:
 
 ```bash
-cd MechanicalSwitch
+cd light-switch-flipper
 source .venv/bin/activate
 west init -l SW
 west update

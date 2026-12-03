@@ -1,7 +1,7 @@
 # West manifest — pins the upstream Zephyr revision this project builds
 # against without vendoring it into this repo. `west update` fetches
 # Zephyr (and the modules it needs) into sibling directories in the west
-# workspace (the MechanicalSwitch folder), outside of version control here.
+# workspace (the light-switch-flipper folder), outside of version control here.
 #
 # To bump the Zephyr version later: change `revision:` below and run
 # `west update` again.

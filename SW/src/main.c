@@ -6,7 +6,7 @@
 
 int main(void)
 {
-	printk("mechanical-switch boot\n");
+	printk("light-switch-flipper boot\n");
 
 	if (servo_init() != 0) {
 		printk("servo PWM not ready\n");
