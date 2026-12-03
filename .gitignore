@@ -1,0 +1,14 @@
+# West workspace (fetched by `west update` from SW/west.yml, not part of this repo)
+/.west/
+/zephyr/
+/modules/
+/bootloader/
+/tools/
+/.venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# FreeCAD backups
+*.FCBak

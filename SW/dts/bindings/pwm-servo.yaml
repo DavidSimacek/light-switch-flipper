@@ -1,0 +1,21 @@
+description: Hobby servo driven by a 50 Hz PWM signal
+
+compatible: "pwm-servo"
+
+include: base.yaml
+
+properties:
+  pwms:
+    required: true
+    type: phandle-array
+    description: PWM channel driving the servo signal line.
+
+  min-pulse:
+    required: true
+    type: int
+    description: Shortest pulse the firmware will ever output, in ns (safety clamp).
+
+  max-pulse:
+    required: true
+    type: int
+    description: Longest pulse the firmware will ever output, in ns (safety clamp).

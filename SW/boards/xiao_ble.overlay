@@ -1,0 +1,42 @@
+/*
+ * Servo signal on header pin D0 (P0.02), driven by PWM1 channel 0.
+ * PWM0 is left to the board (it is mapped to the pwm-led0 alias).
+ */
+
+&pinctrl {
+	pwm1_default: pwm1_default {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 0, 2)>;
+		};
+	};
+
+	pwm1_sleep: pwm1_sleep {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 0, 2)>;
+			low-power-enable;
+		};
+	};
+};
+
+&pwm1 {
+	status = "okay";
+	pinctrl-0 = <&pwm1_default>;
+	pinctrl-1 = <&pwm1_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+/ {
+	aliases {
+		servo0 = &servo0;
+	};
+
+	servo0: servo {
+		compatible = "pwm-servo";
+		pwms = <&pwm1 0 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		/* Safety clamp, same as the Arduino calibration sketch. The real
+		 * end points are well inside this range.
+		 */
+		min-pulse = <PWM_USEC(600)>;
+		max-pulse = <PWM_USEC(2400)>;
+	};
+};

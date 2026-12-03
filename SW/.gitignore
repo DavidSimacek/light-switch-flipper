@@ -1,0 +1,30 @@
+# Build directories
+build/
+Build/
+build-*/
+
+# CMake generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+install_manifest.txt
+compile_commands.json
+
+# Compiled objects
+*.o
+*.obj
+*.d
+*.elf
+*.hex
+*.uf2
+*.map
+
+# Temporary files
+*.tmp
+*.log
+*.bak
+*.swp
+
+# Machine-specific editor settings (absolute paths, personal preferences)
+.vscode/settings.json

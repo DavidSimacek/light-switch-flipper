@@ -1,0 +1,24 @@
+# West manifest — pins the upstream Zephyr revision this project builds
+# against without vendoring it into this repo. `west update` fetches
+# Zephyr (and the modules it needs) into sibling directories in the west
+# workspace (the MechanicalSwitch folder), outside of version control here.
+#
+# To bump the Zephyr version later: change `revision:` below and run
+# `west update` again.
+
+manifest:
+  self:
+    path: SW
+
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.4.0
+      import:
+        name-allowlist:
+          - cmsis_6
+          - hal_nordic
