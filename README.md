@@ -27,8 +27,7 @@ be used by hand.
 | Folder | Contents |
 |--------|----------|
 | [`MECH/`](MECH/) | Parametric FreeCAD (Python, headless) model, print-ready STL/3MF, STEP files and renders. `MECH/archive/` holds earlier design versions. |
-| [`FW/servo_calibrate/`](FW/servo_calibrate/) | Arduino sketch for finding the servo's up/down end points from a serial terminal. |
-| [`SW/`](SW/) | Zephyr RTOS firmware for the XIAO nRF52840: servo control over USB serial, plus `tools/servo.py`. |
+| [`SW/`](SW/) | Zephyr RTOS firmware for the XIAO nRF52840: servo control over USB serial (also used to find the end points), plus `tools/servo.py`. |
 
 ## Quick start
 

@@ -145,7 +145,8 @@ Do steps 2–3 with the **breaker off**.
    recess floor near the arm ends. Keep glue out of the centre hole and off the hub,
    so it cannot reach the servo's spline.
 7. Send 1500 µs to the servo and centre the slider (13 mm from each end stop); see
-   `FW/servo_calibrate` for zeroing and finding the end points.
+   "Controlling the servo" in `SW/README.md` for the serial commands used for zeroing
+   and finding the end points.
    Press the pinion + horn together onto the spline so the gear meshes the rack, then
    fit the horn screw from the top.
 8. Put the flashed XIAO in its recess and connect the servo signal to a GPIO.

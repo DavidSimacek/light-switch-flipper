@@ -14,7 +14,7 @@ serial port; the project setup follows `bug-hunter-controller`.
 | − (brown)       | GND             |
 
 The pin is set in `boards/xiao_ble.overlay`, together with the safety clamp
-(600–2400 µs, as in `FW/servo_calibrate`). The firmware never outputs a pulse
+(600–2400 µs). The firmware never outputs a pulse
 outside that range.
 
 ## Prerequisites
