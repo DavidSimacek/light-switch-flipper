@@ -22,18 +22,39 @@ outside that range.
 - Zephyr SDK 1.0.1+ installed (cross-compiler toolchain + host tools)
 - Python venv with `west` installed, at the workspace root (`light-switch-flipper/`,
   one level above this folder)
-- Zephyr source + modules fetched into the workspace:
+- Zephyr source + modules fetched into the workspace
+
+On a fresh clone the venv does not exist yet (`source .venv/bin/activate`
+fails with "No such file or directory"). Create it once and install `west`:
 
 ```bash
 cd light-switch-flipper
+python3 -m venv .venv
 source .venv/bin/activate
-west init -l SW
-west update
+pip install west
 ```
+
+On Debian/Ubuntu, if `python3 -m venv` fails, install `python3-venv` first
+(`sudo apt install python3-venv`).
+
+Then fetch Zephyr, its Python dependencies and the SDK:
+
+```bash
+west init -l SW
+west config update.narrow true
+west update --fetch-opt=--depth=1
+west packages pip --install
+cd zephyr && west sdk install && cd ..
+```
+
+In later sessions, `source .venv/bin/activate` is all you need.
 
 See `west.yml` for the pinned Zephyr revision and required modules
 (`cmsis_6`, `hal_nordic`). `west update` puts `zephyr/` and `modules/` next to
-`SW/`.
+`SW/`. `update.narrow` (fetch only the pinned revision, not every branch and tag)
+plus `--fetch-opt=--depth=1` (latest commit only) keep the checkout at ~1 GB
+instead of ~1.9 GB. `west.yml` sets `clone-depth: 1` for Zephyr, but the
+imported modules only go shallow with the `--fetch-opt` flag.
 
 ## Compiling
 
@@ -59,7 +80,12 @@ A successful build produces `build/zephyr/zephyr.uf2`.
    release after ~1-2s.
 2. The board mounts as a USB mass-storage drive (may be labeled
    `XIAO-SENSE` even on a plain, non-Sense board).
-3. Copy `build/zephyr/zephyr.uf2` onto the mounted drive.
+3. Copy the firmware onto the mounted drive (run from `SW/`):
+   ```bash
+   cp build/zephyr/zephyr.uf2 /media/$USER/XIAO-SENSE/
+   ```
+   If the drive has a different label, check `ls /media/$USER/` and use
+   that name instead.
 4. The drive disappearing right after the copy is success — the bootloader
    flashes the file and resets into the new application.
 
@@ -92,12 +118,48 @@ python tools/servo.py --list            # list serial ports
 python tools/servo.py COM5 1500         # go to 1500 us
 python tools/servo.py COM5 +10          # step 10 us
 python tools/servo.py COM5 off          # release the servo
-python tools/servo.py COM5              # interactive mode
+python tools/servo.py COM5 "?"          # report the current pulse
+python tools/servo.py COM5              # interactive mode, empty line quits
 ```
 
-Replace `COM5` with the board's port (on Linux, `/dev/ttyACM0`). On Windows
-only one program can open a COM port at a time, so close any serial monitor
-on that port first, or the script fails with "Access is denied".
+Replace `COM5` with the board's port (on Linux, `/dev/ttyACM0`). In
+interactive mode type the commands from the table above, one per line.
+
+### On Windows
+
+1. **Install Python 3** from python.org (tick "Add python.exe to PATH" in
+   the installer), then in PowerShell or cmd:
+   ```bat
+   pip install pyserial
+   ```
+   No driver is needed: Windows 10/11 recognises the board as a USB serial
+   device on its own.
+2. **Plug in the board** (normal mode, not the bootloader drive) and find its
+   COM port:
+   ```bat
+   cd light-switch-flipper\SW
+   python tools\servo.py --list
+   ```
+   Or open Device Manager → *Ports (COM & LPT)* and look for *USB Serial
+   Device (COMx)*. If you're unsure which one it is, unplug the board and see
+   which port disappears. The number can change after reflashing or using a
+   different USB socket.
+3. **Control the servo**, with your port in place of `COM5`:
+   ```bat
+   python tools\servo.py COM5             # interactive mode
+   python tools\servo.py COM5 1500        # single command
+   ```
+   Keep the quotes around `"?"` for a single query; PowerShell can otherwise
+   misread it.
+
+Instead of the script you can use PuTTY: *Connection type* Serial, *Serial
+line* `COM5`, any speed (USB ignores it). Under *Terminal* set *Local echo*
+to Force on so you see what you type.
+
+Only one program can open a COM port at a time. Close PuTTY or any serial
+monitor (VS Code, Arduino IDE) on that port before running the script,
+otherwise it fails with "Access is denied". If the port vanished because the
+board reset, rerun `--list`.
 
 Always move in small steps near the ends. If the servo buzzes while standing
 still, it is pushing against something: back off or send `off`.

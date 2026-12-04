@@ -18,6 +18,10 @@ manifest:
     - name: zephyr
       remote: zephyrproject-rtos
       revision: v4.4.0
+      # Fetch only the pinned commit, not the full history (~125 MB instead
+      # of ~1 GB of .git). Imported modules don't inherit this; fetch them
+      # shallow with `west update --fetch-opt=--depth=1` (see SW/README.md).
+      clone-depth: 1
       import:
         name-allowlist:
           - cmsis_6
