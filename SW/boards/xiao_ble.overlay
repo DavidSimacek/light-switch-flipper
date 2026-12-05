@@ -38,5 +38,10 @@
 		 */
 		min-pulse = <PWM_USEC(600)>;
 		max-pulse = <PWM_USEC(2400)>;
+		/* Slider centred: pegs clear of the bat in both toggle positions.
+		 * 1500 is the assembly zero (MECH/README step 7); measure the
+		 * real value and put it here. 1 mm of slider is about 70 us.
+		 */
+		home-pulse = <PWM_USEC(1500)>;
 	};
 };

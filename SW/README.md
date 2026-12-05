@@ -91,8 +91,11 @@ A successful build produces `build/zephyr/zephyr.uf2`.
 
 ## Controlling the servo
 
-After boot the servo gets no pulses (limp) until the first command, so it
-does not jump to a position on power-up.
+At boot the firmware drives the servo to the rest position (`home-pulse` in
+`boards/xiao_ble.overlay`, slider centred) for 0.7 s, then stops the pulses
+(limp) until the first command. This undoes the small creep an SG90 makes on
+every power-up, which would otherwise add up over many resets. Because the
+rest position leaves the toggle free, homing never flips the switch.
 
 Commands are text lines on the USB serial port (the same port as the
 console). Each command gets one reply line starting with `ok` or `err`.

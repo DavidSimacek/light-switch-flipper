@@ -19,3 +19,10 @@ properties:
     required: true
     type: int
     description: Longest pulse the firmware will ever output, in ns (safety clamp).
+
+  home-pulse:
+    required: true
+    type: int
+    description: |
+      Pulse for the rest position, in ns. The firmware drives the servo here
+      for a moment at boot, then releases it, to undo any power-up drift.

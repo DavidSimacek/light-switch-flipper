@@ -7,7 +7,12 @@
 uint32_t servo_min_us(void);
 uint32_t servo_max_us(void);
 
-/* Configures the PWM and leaves the signal off (servo limp). */
+/* Rest (centred) pulse from the devicetree, in microseconds. */
+uint32_t servo_home_us(void);
+
+/* Configures the PWM, drives the servo to the rest position for a moment,
+ * then leaves the signal off (servo limp).
+ */
 int servo_init(void);
 
 /* Outputs a pulse of the given width, clamped to the limits.
