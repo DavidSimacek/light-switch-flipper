@@ -48,9 +48,9 @@ def build_all():
         "servo": parts.make_servo(),
         "horn": parts.make_horn(),
         "xiao": parts.make_xiao(),
-        "cap": parts.make_cap(),
         "plate_screws": parts.make_plate_screws(),
     }
+    shapes.update(parts.make_cover_art())       # inlay_white / inlay_black / inlay_orange
     for k, s in shapes.items():
         if not s.isValid():
             print(f"WARNING: {k} shape is not valid")
@@ -58,8 +58,13 @@ def build_all():
 
 
 def vol(a, b):
+    """Common volume. Solid by solid: common() between multi-solid shapes under-counts (OCC)."""
     try:
-        return a.common(b).Volume
+        sa, sb = a.Solids or [a], b.Solids or [b]
+        if len(sa) == 1 and len(sb) == 1:
+            return a.common(b).Volume
+        bb = [(t, t.BoundBox) for t in sb]
+        return sum(s.common(t).Volume for s in sa for t, tb in bb if s.BoundBox.intersect(tb))
     except Exception as e:  # pragma: no cover
         print("  common() failed:", e)
         return float("nan")
@@ -74,7 +79,7 @@ def checks(S):
         ("cover", "servo"), ("cover", "plate_screws"),
         ("top_rail", "cover"), ("top_rail", "base"), ("top_rail", "servo"),
     ]
-    elec = ("xiao", "cap")
+    elec = ("xiao",)
     for e in elec:
         for k in ("base", "cover", "servo", "top_rail") + tuple(x for x in elec if x > e):
             static.append((k, e) if k in ("base", "cover", "servo", "top_rail") else (e, k))
@@ -104,7 +109,7 @@ def checks(S):
         print(f"  -- slider at {sy:+.0f} mm, pinion {math.degrees(-sy / P.PITCH_R):+.1f} deg")
         for k, s in (("base", S["base"]), ("top_rail", S["top_rail"]),
                      ("cover", S["cover"]), ("servo", S["servo"]),
-                     ("xiao", S["xiao"]), ("cap", S["cap"]),
+                     ("xiao", S["xiao"]),
                      ("plate_screws", S["plate_screws"]),
                      ("pinion", pin), ("horn", horn)):
             v = vol(sl, s)
@@ -173,6 +178,9 @@ def checks(S):
     print(f"  {'OK ' if good else 'BAD'} angled {tilt:.0f} deg, exits on top at x {P.WIRE_EXIT_X}; "
           f"exit edge {edge - P.RAIL_BX1:.2f} mm beside the rail")
 
+    print("\n=== Cover art (inlay) ===")
+    ok &= check_cover_art(S, tol)
+
     print("\n=== Function: pegs vs toggle ===")
     # centred slider must leave the toggle free in both positions (manual use)
     for a, t in toggles.items():
@@ -197,6 +205,55 @@ def checks(S):
     return ok
 
 
+INLAYS = ("inlay_white", "inlay_black", "inlay_orange")
+
+
+def check_cover_art(S, tol):
+    """The inlay must fill its pockets exactly, stay in the top INLAY_D of the face,
+    keep clear of the screw heads and edges, and touch nothing but the cover."""
+    ok = True
+    plain = parts.make_cover(art=False)
+    art_vol = sum(S[k].Volume for k in INLAYS)
+    gap = plain.Volume - S["cover"].Volume - art_vol
+    good = abs(gap) < tol
+    ok &= good
+    print(f"  {'OK ' if good else 'BAD'} cover + inlays = plain cover: difference {gap:+.3f} mm3 "
+          f"(inlay {art_vol:.0f} mm3)")
+    for k in INLAYS:
+        s = S[k]
+        bb = s.BoundBox
+        inside = vol(s, plain) > s.Volume - tol
+        depth = bb.ZMin >= P.COVER_Z1 - P.INLAY_D - 1e-6 and bb.ZMax <= P.COVER_Z1 + 1e-6
+        good = s.isValid() and s.Volume > 1 and inside and depth
+        ok &= good
+        print(f"  {'OK ' if good else 'BAD'} {k:<12} {s.Volume:6.1f} mm3, inside the cover {inside}, "
+              f"z {bb.ZMin:.2f}..{bb.ZMax:.2f}")
+    for i, a in enumerate(INLAYS):
+        for b in INLAYS[i + 1:] + ("cover",):
+            v = vol(S[a], S[b])
+            ok &= v < tol
+            print(f"  {'OK ' if v < tol else 'HIT'} {a:>12} x {b:<12} {v:8.2f}")
+    art = parts.fuse([S[k] for k in INLAYS])
+    heads = [parts.cyl(P.COVER_SCREW_HEAD_D / 2, x, y, P.COVER_Z1 - 0.8, P.COVER_Z1)
+             for x, y in P.COVER_BOSSES + P.TOP_RAIL_SCREWS]
+    d = min(art.distToShape(h)[0] for h in heads)
+    good = d >= P.INLAY_SCREW_CLEAR
+    ok &= good
+    print(f"  {'OK ' if good else 'BAD'} nearest screw head {d:.2f} mm (min {P.INLAY_SCREW_CLEAR})")
+    bb = art.BoundBox
+    edge = min(bb.XMin - P.COVER_X0, P.COVER_X1 - bb.XMax, bb.YMin + P.BASE_Y, P.BASE_Y - bb.YMax)
+    good = edge >= P.INLAY_EDGE_CLEAR
+    ok &= good
+    print(f"  {'OK ' if good else 'BAD'} nearest face edge {edge:.2f} mm (min {P.INLAY_EDGE_CLEAR}); "
+          f"art x {bb.XMin:.1f}..{bb.XMax:.1f}, y {bb.YMin:.1f}..{bb.YMax:.1f} "
+          f"(centred: {abs(bb.YMin + bb.YMax) / 2:.2f} off)")
+    for k in ("base", "top_rail", "servo", "xiao", "plate_screws"):
+        v = vol(art, S[k])
+        ok &= v < tol
+        print(f"  {'OK ' if v < tol else 'HIT'} {'inlay':>12} x {k:<12} {v:8.2f}")
+    return ok
+
+
 def summary():
     print("\n=== Key numbers ===")
     print(f"  pinion pitch radius {P.PITCH_R} mm, rotation needed {P.ROTATION_NEEDED:.0f} deg "
@@ -209,13 +266,21 @@ def summary():
     print(f"  plate {2 * P.PLATE_X:.1f} x {2 * P.PLATE_Y:.1f} mm, actuator x {P.COVER_X0:.1f}..{P.BASE_X1}")
 
 
-def print_orient(name, s):
+def print_orient(name, s, ref=None):
+    """Turn a part into its print orientation and put it on the bed at the origin.
+    With ref, use ref's position instead of s's own (inlays keep their place in the cover)."""
     s = s.copy()
-    if name in ("cover", "top_rail"):         # print face-down / roof-down
+    r = (ref if ref is not None else s).copy()
+    if name in ("cover", "top_rail") + INLAYS:   # print face-down / roof-down
         s.rotate(V(0, 0, 0), V(1, 0, 0), 180)
-    bb = s.BoundBox
+        r.rotate(V(0, 0, 0), V(1, 0, 0), 180)
+    bb = r.BoundBox
     s.translate(V(-bb.XMin, -bb.YMin, -bb.ZMin))
     return s
+
+
+def mesh(shape):
+    return MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.02, AngularDeflection=0.15, Relative=False)
 
 
 def export(S):
@@ -230,6 +295,21 @@ def export(S):
         m.write(os.path.join(OUT, "stl", f"{k}.stl"))
         m.write(os.path.join(OUT, "3mf", f"{k}.3mf"))
         print(f"  {k:>8}: {s.Volume/1000:6.2f} cm^3  -> step/{k}.step, stl/{k}.stl, 3mf/{k}.3mf")
+
+    # cover inlays: same placement as cover.stl, so they drop into its pockets on import
+    for k in INLAYS:
+        mesh(print_orient(k, S[k], ref=S["cover"])).write(os.path.join(OUT, "stl", f"cover_{k}.stl"))
+        print(f"  {'cover_' + k:>8}: {S[k].Volume:6.1f} mm^3 -> stl/cover_{k}.stl")
+    # all four colours in one 3MF (one object per colour: load as one object, 4 parts)
+    doc = App.newDocument("Cover4")
+    objs = []
+    for k in ("cover",) + INLAYS:
+        o = doc.addObject("Mesh::Feature", "cover" if k == "cover" else f"cover_{k}")
+        o.Mesh = mesh(print_orient(k, S[k], ref=S["cover"]))
+        objs.append(o)
+    Mesh.export(objs, os.path.join(OUT, "3mf", "cover_4color.3mf"))
+    App.closeDocument(doc.Name)
+    print("  cover, 4 colours -> 3mf/cover_4color.3mf")
 
     # thin fit-test plate (not part of the assembly)
     s = parts.make_test_plate()

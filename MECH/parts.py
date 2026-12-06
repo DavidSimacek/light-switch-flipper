@@ -1,7 +1,7 @@
 """
 Solid models for the right-toggle servo actuator (FreeCAD Part API).
-Printed parts: base (= the wall plate), slider, top rail, pinion, cover.
-Reference parts (not printed): toggles, servo, horn, XIAO nRF52840, capacitor, screws.
+Printed parts: base (= the wall plate), slider, top rail, pinion, cover (+ its 3 inlay colours).
+Reference parts (not printed): toggles, servo, horn, XIAO nRF52840, screws.
 """
 import math
 import FreeCAD as App
@@ -246,9 +246,10 @@ def make_pinion():
 
 
 # ------------------------------------------------------------------ cover ---
-def make_cover():
+def make_cover(art=True):
     """Encloses the servo / electronics side only. The toggle-side wall sits on
-    the plate's lower wall; the pegs pass through one slot, closed at both ends."""
+    the plate's lower wall; the pegs pass through one slot, closed at both ends.
+    With art, the pockets for the cover-art inlay (make_cover_art) are cut into the face."""
     x0, x1, y0, y1 = COVER_X0, COVER_X1, -BASE_Y, BASE_Y
     t = COVER_WALL
     shell = box(x0, x1, y0, y1, COVER_Z0, COVER_Z1)
@@ -262,7 +263,72 @@ def make_cover():
     for bx, by in COVER_BOSSES + TOP_RAIL_SCREWS:
         shell = shell.cut(cyl(COVER_SCREW_D / 2, bx, by, COVER_INNER_TOP - 1, COVER_Z1 + 1))
         shell = shell.cut(cyl(COVER_SCREW_HEAD_D / 2, bx, by, COVER_Z1 - 0.8, COVER_Z1 + 1))
+    if art:
+        for s in make_cover_art().values():
+            shell = shell.cut(s)
     return shell
+
+
+def _stick(p0, p1, z0, z1, w=INLAY_LINE):
+    """Bar of width w from p0 to p1 with round ends."""
+    (x0, y0), (x1, y1) = p0, p1
+    L = math.hypot(x1 - x0, y1 - y0)
+    nx, ny = -(y1 - y0) / L * w / 2, (x1 - x0) / L * w / 2
+    bar = prism_xy([(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)], z0, z1)
+    return fuse([bar, cyl(w / 2, x0, y0, z0, z1), cyl(w / 2, x1, y1, z0, z1)])
+
+
+def make_cover_art():
+    """Flush inlay in the cover's outer face, one solid per filament colour:
+    a light switch (bat up = ON) with a cable up to a snowman. Higher colours win
+    where shapes overlap: orange > black > white, so the solids never overlap."""
+    z0, z1 = COVER_Z1 - INLAY_D, COVER_Z1
+    cx = ART_X
+    (yb, ym, yh), (rb, rm, rh) = SNOW_C, SNOW_R
+    dot = INLAY_DOT_D / 2
+
+    white = [cyl(r, cx, y, z0, z1) for y, r in zip(SNOW_C, SNOW_R)]
+    black, orange = [], []
+
+    # hat
+    brim_y = yh + rh - SNOW_OVERLAP
+    black.append(box(cx - HAT_BRIM[0] / 2, cx + HAT_BRIM[0] / 2, brim_y, brim_y + HAT_BRIM[1], z0, z1))
+    crown_y = brim_y + HAT_BRIM[1]
+    black.append(box(cx - HAT_CROWN[0] / 2, cx + HAT_CROWN[0] / 2, crown_y, crown_y + HAT_CROWN[1], z0, z1))
+    # face, buttons
+    black += [cyl(dot, cx + s * 1.6, yh + 1.0, z0, z1) for s in (-1, 1)]
+    black += [cyl(dot, cx, y, z0, z1) for y in (ym + 2.1, ym - 2.3, yb + 2.0)]
+    orange.append(prism_xy([(cx - 0.2, yh - 0.2), (cx - 0.2, yh - 2.0), (cx + 4.0, yh - 1.3)], z0, z1))
+    # stick arms with a twig each
+    for s in (-1, 1):
+        a0 = (cx + s * (rm - 1.0), ym + 1.5)
+        a1 = (cx + s * (rm + ARM_REACH[0]), ym + 1.5 + ARM_REACH[1])
+        black.append(_stick(a0, a1, z0, z1))
+        black.append(_stick((a1[0] - s * 2.2, a1[1] - 1.3), (a1[0] - s * 1.0, a1[1] + 2.2), z0, z1))
+
+    # switch icon: black frame around a white plate, black slot and screws, orange bat
+    pw, ph = SW_PLATE
+    t = INLAY_LINE
+    sy = SW_YC
+    black.append(box(cx - pw / 2, cx + pw / 2, sy - ph / 2, sy + ph / 2, z0, z1)
+                 .cut(box(cx - pw / 2 + t, cx + pw / 2 - t, sy - ph / 2 + t, sy + ph / 2 - t, z0 - 1, z1 + 1)))
+    white.append(box(cx - pw / 2 + t, cx + pw / 2 - t, sy - ph / 2 + t, sy + ph / 2 - t, z0, z1))
+    black.append(box(cx - SW_SLOT[0] / 2, cx + SW_SLOT[0] / 2, sy - SW_SLOT[1] / 2, sy + SW_SLOT[1] / 2, z0, z1))
+    black += [cyl(dot, cx, sy + e * (ph / 2 - 2.0), z0, z1) for e in (-1, 1)]
+    bw0, bw1, bl = SW_BAT
+    orange.append(prism_xy([(cx - bw0 / 2, sy), (cx + bw0 / 2, sy), (cx + bw1 / 2, sy + bl), (cx - bw1 / 2, sy + bl)],
+                           z0, z1))
+
+    # cable: half a sine from the plate top into the bottom ball
+    ya, yz = sy + ph / 2 - t / 2, SNOW_Y0 + 1.0
+    n = 12
+    pts = [(cx - CABLE_WIGGLE * math.sin(math.pi * k / n), ya + (yz - ya) * k / n) for k in range(n + 1)]
+    black += [_stick(p, q, z0, z1) for p, q in zip(pts, pts[1:])]
+
+    o = fuse(orange)
+    b = fuse(black).cut(o)
+    w = fuse(white).cut(o).cut(b)
+    return {"inlay_white": w.removeSplitter(), "inlay_black": b.removeSplitter(), "inlay_orange": o}
 
 
 # ------------------------------------------------------- reference parts ---
@@ -345,11 +411,6 @@ def make_xiao():
     xc = x0 + XIAO_W / 2
     usb = box(xc - 4.5, xc + 4.5, y0 - 0.6, y0 + 7.3, z0 + 1.0, z0 + 4.2)
     return fuse([pcb, can, usb])
-
-
-def make_cap():
-    r = CAP_D / 2
-    return Part.makeCylinder(r, CAP_L, V(CAP_X0, CAP_YC, BASE_TOP + r), V(1, 0, 0))
 
 
 def make_plate_screws():

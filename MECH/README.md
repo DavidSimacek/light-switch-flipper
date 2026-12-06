@@ -23,7 +23,17 @@ out/3mf/           the same parts as 3MF (mm), one object per file
 out/step/          per-part STEP + assembly.step
 out/assembly.FCStd open in FreeCAD to inspect
 out/img/           section_y0.png, plan_sections.png, iso_*.png
+viewer.cmd         regenerate out/viewer.html (viewer.py + viewer_template.html)
+out/viewer.html    interactive 3D assembly (three.js): open it in a browser
 ```
+
+**3D viewer:** `out/viewer.html` is one self-contained file: the parts are tessellated from
+the FreeCAD model and embedded, and only three.js comes from a CDN (needs internet). It shows
+the result of the build checks, animates a flip (the slider drives the pinion, the bat follows the
+pegs and snaps over centre), and has cover opacity, explode, a Y section cut and per-part
+visibility. Click a bat to flip it by hand. A URL hash sets the start state, e.g.
+`viewer.html#view=iso2&cover=0.3&explode=0.6&s=12&on=1`. It is not rebuilt by `build.cmd`:
+run `viewer.cmd` after changing the model.
 
 ## Mechanism
 
@@ -75,8 +85,8 @@ moves freely up to ±12.95 mm and is blocked by ±13.5 mm (both end stops).
   * Check the box has room next to the switch. It is not a code-approved installation.
 * The XIAO has no USB opening: flash it before assembly, or use BLE DFU.
 * **Power budget:** the HLK-PM01 delivers 3 W (600 mA). An SG90 can draw about 650 mA at stall,
-  so keep the 470 µF capacitor next to the servo (1000 µF is better), stay inside ±12 mm,
-  and stop sending pulses after each move.
+  more than the supply gives. There is no buffer capacitor, so never let it stall: stay inside
+  ±12 mm (don't drive into the end stops) and stop sending pulses after each move.
 
 ## Measure before printing
 
@@ -108,20 +118,26 @@ than the pinion to absorb this.
 | slider.stl | upright, on the bottom T-foot | rack teeth form in-plane; the two pegs are nearly flat underneath: **support under the pegs only** (support blocker elsewhere) |
 | top_rail.stl | roof down | channel opens upward like the base rail; end tabs carry cover screws; the T-channel runs through the −Y tab so the slider can slide in (fixed 2026-12-02, the v7 print had it blocked) |
 | pinion.stl | flat, pocket up | 0.12–0.16 mm layers, 100 % infill |
-| cover.stl | face down | open on the toggle side |
+| cover.stl | face down | open on the toggle side; has 0.6 mm pockets in the face for the cover art (below) |
+| cover_4color.3mf | face down | **4-colour cover (AMS):** cover + 3 inlays, already in place. Load as *one object with multiple parts*, then assign filaments in object order (the 3MF carries no names): 1 cover ice blue, 2 white, 3 black, 4 orange. The same parts are in `stl/cover_inlay_*.stl`, placed to match `cover.stl` |
 | test_plate.stl | wall side (rim) down | the plate alone (no actuator) to test the fit; same supports as the base |
 
 PETG or ASA. Test the slider in the slot first: it should slide freely
 without rocking. If it binds, raise `CLR` by 0.05 mm.
 
+**Cover art:** a light switch (ON) wired to a snowman, inlaid flush in the cover face
+(`make_cover_art`, sizes under *Cover art* in `params.py`; preview in `out/img/cover_art.png`).
+The inlay is the first 3 layers of the face-down print, so the colour changes stay in those layers.
+Lines ≥ 1.2 mm and dots Ø 1.6 mm, for a 0.4 nozzle. `build` checks that the inlays exactly fill the
+pockets, don't overlap each other, and keep clear of the screw heads and the face edges.
+
 ## BOM
 
 * SG90 servo (plastic gear) + its double-arm horn and horn screw
 * Gel superglue (CA) to bond the horn into the pinion
-* Seeed XIAO nRF52840
+* Seeed XIAO nRF52840 (Nordic nRF52840 SoC)
 * HLK-PM01 (100–240 VAC → 5 V, 3 W), installed in the electrical box
 * Fuse 0.5–1 A slow-blow (TR5 or pigtail) in L; optional 7D471K varistor across L–N
-* 470 µF (or 1000 µF) / 10 V electrolytic across the servo supply
 * Mains-rated wire, heatshrink; 2-core cable for 5 V / GND
 * 4× original plate screws (oval head, Ø3.4, head Ø6.6)
 * 2× M2×8 self-tapping (servo tabs), 2× M2×6 (cover → posts), 2× M2×8 (cover → top rail tabs)
@@ -136,7 +152,7 @@ Do steps 2–3 with the **breaker off**.
    Run a 2-core 5 V / GND cable from its DC pins out of the box.
 3. Pass the 5 V cable through the plate's cable hole. Fit the printed plate over both
    toggles so the right bat comes up between the pegs, then fit the four plate screws.
-4. Wire 5 V / GND to the capacitor, the servo and the XIAO 5V pin.
+4. Wire 5 V / GND to the servo and the XIAO 5V pin.
 5. Screw the servo to the bosses (2× M2×8), shaft out.
 6. Trim the horn arms to 11.6 mm tip-to-tip. Push the horn into the pinion from the
    pinion's **top** (recess side): the hub goes down through the bore, the arms sit in
