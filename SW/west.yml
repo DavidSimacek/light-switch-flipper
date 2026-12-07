@@ -26,3 +26,7 @@ manifest:
         name-allowlist:
           - cmsis_6
           - hal_nordic
+          # PSA crypto for BLE LE Secure Connections (ECDH/AES) and for the
+          # HMAC that authenticates every control frame.
+          - mbedtls
+          - tf-psa-crypto # Mbed TLS 4.x keeps its PSA core here

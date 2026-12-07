@@ -1,5 +1,6 @@
 #include "serial_protocol.h"
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,21 +11,42 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
+#include "ble.h"
+#include "clock.h"
+#include "config.h"
+#include "motion.h"
 #include "servo.h"
+#include "tz.h"
 
 /*
- * Line-based text protocol, so it can be typed in any serial terminal as well
- * as sent by tools/servo.py. Each command ends with CR or LF and gets exactly
- * one reply line starting with "ok" or "err".
+ * Line-based text protocol for bench work and provisioning before the cover
+ * goes on (the closed enclosure blocks USB). It can be typed in any serial
+ * terminal or sent by tools/servo.py. Each command ends with CR or LF and
+ * gets exactly one final reply line starting with "ok" or "err"; "show" and
+ * "help" print info lines before it.
  *
- *   1500    output a 1500 us pulse (clamped to the devicetree limits)
- *   +10     move 10 us from the current pulse (-10 the other way)
- *   off     stop the pulses, the servo goes limp
- *   ?       report the current pulse
- *   help    list the commands
+ * Calibration (raw pulses, bypass the motion profile):
+ *   1500          output a 1500 us pulse (clamped to the devicetree limits)
+ *   +10 / -10     move relative to the current pulse
+ *   limp          stop the pulses
+ *   ?             current pulse
+ * Actions (use the stored motion profile):
+ *   on | off | idle | release
+ * Configuration:
+ *   show
+ *   set <on|off|idle|kick_on|kick_off|kick_ms|travel_ms|return_ms> <n|.>
+ *                 ("." = the current pulse, handy while calibrating)
+ *   set end <idle_release|idle_hold|stay_release|stay_hold>
+ *   passkey <6 digits> | passkey clear
+ *   time <unix seconds>
+ *   tz <POSIX TZ>            e.g. tz CET-1CEST,M3.5.0,M10.5.0/3
+ *   sched                    list entries
+ *   sched <i> <on|off> <hh:mm> <days>    days: 7 chars Mon..Sun, e.g. 1111100
+ *   sched <i> clear
+ *   unpair                   forget every bonded phone and controller key
  */
 
-#define LINE_MAX_LEN 32
+#define LINE_MAX_LEN 80
 #define LINE_QUEUE_LEN 4
 
 struct line {
@@ -37,6 +59,9 @@ K_MSGQ_DEFINE(line_queue, sizeof(struct line), LINE_QUEUE_LEN, 1);
 static struct line rx_line;
 static size_t rx_len;
 static bool rx_overflow;
+
+static const char *const end_names[END_MODE_COUNT] = {
+	"idle_release", "idle_hold", "stay_release", "stay_hold"};
 
 static void rx_byte(uint8_t byte)
 {
@@ -73,12 +98,33 @@ static void uart_cb(const struct device *dev, void *user_data)
 	}
 }
 
-static bool parse_int(const char *text, long *value)
+static bool parse_long(const char *text, long *value)
 {
 	char *end;
 
+	if (text == NULL) {
+		return false;
+	}
 	*value = strtol(text, &end, 10);
 	return end != text && *end == '\0';
+}
+
+static void reply_err(int err)
+{
+	switch (err) {
+	case -EBUSY:
+		printk("err busy\n");
+		break;
+	case -EINVAL:
+		printk("err invalid value\n");
+		break;
+	case -EACCES:
+		printk("err not calibrated, set on and off first\n");
+		break;
+	default:
+		printk("err %d\n", err);
+		break;
+	}
 }
 
 static void reply_position(void)
@@ -86,7 +132,7 @@ static void reply_position(void)
 	uint32_t us = servo_get_us();
 
 	if (us == 0) {
-		printk("ok off\n");
+		printk("ok limp\n");
 	} else {
 		printk("ok %u\n", us);
 	}
@@ -94,60 +140,341 @@ static void reply_position(void)
 
 static void move_to(long us)
 {
-	if (us < 0) {
-		us = 0;
+	int err = motion_jog(us < 0 ? 0 : (uint32_t)us);
+
+	if (err) {
+		reply_err(err);
+	} else {
+		reply_position();
 	}
+}
 
-	uint32_t target = (uint32_t)us;
-	int err = servo_set_us(&target);
+static void cmd_action(enum motion_action action)
+{
+	int err = motion_request(action);
 
-	if (err != 0) {
-		printk("err pwm %d\n", err);
+	if (err) {
+		reply_err(err);
+	} else {
+		printk("ok\n");
+	}
+}
+
+static void print_sched(unsigned int i, const struct sched_entry *e)
+{
+	char days[8];
+
+	for (int d = 0; d < 7; d++) {
+		days[d] = (e->days & BIT(d)) ? '1' : '0';
+	}
+	days[7] = '\0';
+	printk("sched %u %s %s %02u:%02u %s\n", i, e->enabled ? "on " : "dis",
+	       e->action == MOTION_ON ? "on" : "off", e->hour, e->minute, days);
+}
+
+static void cmd_show(void)
+{
+	struct motion_cfg c;
+	char tz[TZ_MAX_LEN];
+	static const char *const states[] = {"unknown", "on", "off"};
+
+	config_get_motion(&c);
+	config_get_tz(tz);
+
+	printk("on %u  off %u  idle %u  (%s)\n", c.on_us, c.off_us, c.idle_us,
+	       config_motion_calibrated() ? "calibrated" : "NOT calibrated");
+	printk("kick_on %u  kick_off %u  kick_ms %u  travel_ms %u  return_ms %u\n",
+	       c.kick_on_us, c.kick_off_us, c.kick_ms, c.travel_ms, c.return_ms);
+	printk("end %s\n", end_names[c.end_mode]);
+	printk("switch %s  pulse %u  busy %d\n", states[motion_switch_state()],
+	       servo_get_us(), motion_busy());
+
+	int64_t now = clock_now();
+
+	if (now < 0) {
+		printk("time not set (scheduler paused)\n");
+	} else {
+		struct tz_info t;
+		struct civil_time lt;
+
+		clock_get_tz(&t);
+		tz_localtime(&t, now, &lt);
+		printk("time %lld  local %04d-%02u-%02u %02u:%02u:%02u wday %u\n", now,
+		       lt.year, lt.month, lt.day, lt.hour, lt.minute, lt.second, lt.wday);
+	}
+	printk("tz \"%s\"\n", tz);
+	printk("passkey %s  keys 0x%02x  bonds %d\n",
+	       config_get_passkey() == PASSKEY_UNSET ? "NOT set" : "set", config_key_mask(),
+	       ble_bond_count());
+	printk("ok\n");
+}
+
+static void cmd_set(char *field, char *value)
+{
+	struct motion_cfg c;
+	long v;
+
+	if (field == NULL || value == NULL) {
+		printk("err usage: set <field> <value>\n");
 		return;
 	}
-	reply_position();
+	config_get_motion(&c);
+
+	if (strcmp(field, "end") == 0) {
+		int mode = -1;
+
+		for (int i = 0; i < END_MODE_COUNT; i++) {
+			if (strcmp(value, end_names[i]) == 0) {
+				mode = i;
+			}
+		}
+		if (mode < 0) {
+			printk("err end: idle_release|idle_hold|stay_release|stay_hold\n");
+			return;
+		}
+		c.end_mode = (uint8_t)mode;
+	} else {
+		if (strcmp(value, ".") == 0) {
+			v = servo_get_us();
+			if (v == 0) {
+				printk("err servo limp, move it first\n");
+				return;
+			}
+		} else if (!parse_long(value, &v) || v < 0 || v > UINT16_MAX) {
+			printk("err bad number\n");
+			return;
+		}
+
+		uint16_t u = (uint16_t)v;
+
+		if (strcmp(field, "on") == 0) {
+			c.on_us = u;
+		} else if (strcmp(field, "off") == 0) {
+			c.off_us = u;
+		} else if (strcmp(field, "idle") == 0) {
+			c.idle_us = u;
+		} else if (strcmp(field, "kick_on") == 0) {
+			c.kick_on_us = u;
+		} else if (strcmp(field, "kick_off") == 0) {
+			c.kick_off_us = u;
+		} else if (strcmp(field, "kick_ms") == 0) {
+			c.kick_ms = u;
+		} else if (strcmp(field, "travel_ms") == 0) {
+			c.travel_ms = u;
+		} else if (strcmp(field, "return_ms") == 0) {
+			c.return_ms = u;
+		} else {
+			printk("err unknown field\n");
+			return;
+		}
+	}
+
+	int err = config_set_motion(&c);
+
+	if (err) {
+		reply_err(err);
+	} else {
+		printk("ok\n");
+	}
+}
+
+static void cmd_passkey(char *arg)
+{
+	long v;
+	int err;
+
+	if (arg != NULL && strcmp(arg, "clear") == 0) {
+		err = config_set_passkey(PASSKEY_UNSET);
+	} else if (arg != NULL && strlen(arg) == 6 && parse_long(arg, &v) && v >= 0) {
+		err = config_set_passkey((uint32_t)v);
+	} else {
+		printk("err usage: passkey <6 digits> | passkey clear\n");
+		return;
+	}
+	if (err) {
+		reply_err(err);
+	} else {
+		printk("ok\n");
+	}
+}
+
+static void cmd_time(char *arg)
+{
+	char *end;
+	long long v;
+
+	if (arg == NULL) {
+		printk("err usage: time <unix seconds>\n");
+		return;
+	}
+	v = strtoll(arg, &end, 10);
+	if (*end != '\0' || v < 1600000000LL) {
+		printk("err bad time\n");
+		return;
+	}
+	clock_set(v);
+	printk("ok\n");
+}
+
+static void cmd_tz(char *arg)
+{
+	struct tz_info t;
+	const char *s = arg ? arg : "";
+
+	if (tz_parse(s, &t) != 0) {
+		printk("err bad POSIX TZ\n");
+		return;
+	}
+	int err = config_set_tz(s);
+
+	if (err) {
+		reply_err(err);
+	} else {
+		printk("ok\n");
+	}
+}
+
+static void cmd_sched(char *idx_s, char *action, char *hm, char *days)
+{
+	long idx;
+	struct sched_entry e = {0};
+
+	if (idx_s == NULL) {
+		for (unsigned int i = 0; i < SCHED_MAX; i++) {
+			(void)config_get_sched(i, &e);
+			if (e.days != 0 || e.enabled) {
+				print_sched(i, &e);
+			}
+		}
+		printk("ok\n");
+		return;
+	}
+	if (!parse_long(idx_s, &idx) || idx < 0 || idx >= SCHED_MAX || action == NULL) {
+		printk("err usage: sched <0..%d> <on|off|clear> <hh:mm> <days>\n", SCHED_MAX - 1);
+		return;
+	}
+	if (strcmp(action, "clear") != 0) {
+		unsigned int h, m;
+
+		if (hm == NULL || days == NULL || strlen(hm) != 5 || hm[2] != ':' ||
+		    strlen(days) != 7) {
+			printk("err usage: sched <i> <on|off> <hh:mm> <1111100>\n");
+			return;
+		}
+		h = (unsigned int)atoi(hm);
+		m = (unsigned int)atoi(hm + 3);
+		for (int d = 0; d < 7; d++) {
+			if (days[d] == '1') {
+				e.days |= BIT(d);
+			} else if (days[d] != '0') {
+				printk("err days are 7 chars of 0/1, Monday first\n");
+				return;
+			}
+		}
+		e.enabled = 1;
+		e.hour = (uint8_t)h;
+		e.minute = (uint8_t)m;
+		if (strcmp(action, "on") == 0) {
+			e.action = MOTION_ON;
+		} else if (strcmp(action, "off") == 0) {
+			e.action = MOTION_OFF;
+		} else {
+			printk("err action is on, off or clear\n");
+			return;
+		}
+		if (h > 23 || m > 59) {
+			printk("err bad time\n");
+			return;
+		}
+	} else {
+		e.action = MOTION_OFF; /* any valid action; the entry is disabled */
+	}
+
+	int err = config_set_sched((unsigned int)idx, &e);
+
+	if (err) {
+		reply_err(err);
+	} else {
+		printk("ok\n");
+	}
+}
+
+static void cmd_unpair(void)
+{
+	int err = ble_reset_security();
+
+	if (err) {
+		reply_err(err);
+	} else {
+		printk("ok\n");
+	}
+}
+
+static void cmd_help(void)
+{
+	printk("calibrate: <us> (%u..%u), +<us>, -<us>, limp, ?\n", servo_min_us(),
+	       servo_max_us());
+	printk("actions:   on, off, idle, release\n");
+	printk("config:    show, set <field> <n|.>, set end <mode>, passkey <6 digits>,\n");
+	printk("           time <unix>, tz <POSIX TZ>, sched [<i> <on|off|clear> <hh:mm> "
+	       "<days>], unpair\n");
+	printk("ok\n");
 }
 
 static void handle_line(char *text)
 {
+	char *argv[6] = {0};
+	int argc = 0;
+	char *save;
 	long value;
 
-	/* Ignore surrounding spaces. */
-	while (*text == ' ' || *text == '\t') {
-		text++;
+	for (char *tok = strtok_r(text, " \t", &save); tok && argc < (int)ARRAY_SIZE(argv);
+	     tok = strtok_r(NULL, " \t", &save)) {
+		argv[argc++] = tok;
 	}
-	for (size_t n = strlen(text); n > 0 && (text[n - 1] == ' ' || text[n - 1] == '\t');
-	     n--) {
-		text[n - 1] = '\0';
-	}
-
-	if (text[0] == '\0') {
+	if (argc == 0) {
 		return;
 	}
 
-	if (strcmp(text, "?") == 0) {
-		reply_position();
-	} else if (strcmp(text, "off") == 0) {
-		int err = servo_off();
+	const char *cmd = argv[0];
 
-		if (err != 0) {
-			printk("err pwm %d\n", err);
-		} else {
-			reply_position();
-		}
-	} else if (strcmp(text, "help") == 0) {
-		printk("commands: <us> (%u..%u), +<us>, -<us>, off, ?, help\n",
-		       servo_min_us(), servo_max_us());
-		printk("ok\n");
-	} else if (text[0] == '+' || text[0] == '-') {
-		if (!parse_int(text, &value)) {
+	if (strcmp(cmd, "?") == 0) {
+		reply_position();
+	} else if (strcmp(cmd, "limp") == 0) {
+		cmd_action(MOTION_RELEASE);
+	} else if (strcmp(cmd, "on") == 0) {
+		cmd_action(MOTION_ON);
+	} else if (strcmp(cmd, "off") == 0) {
+		cmd_action(MOTION_OFF);
+	} else if (strcmp(cmd, "idle") == 0) {
+		cmd_action(MOTION_IDLE);
+	} else if (strcmp(cmd, "release") == 0) {
+		cmd_action(MOTION_RELEASE);
+	} else if (strcmp(cmd, "show") == 0) {
+		cmd_show();
+	} else if (strcmp(cmd, "set") == 0) {
+		cmd_set(argv[1], argv[2]);
+	} else if (strcmp(cmd, "passkey") == 0) {
+		cmd_passkey(argv[1]);
+	} else if (strcmp(cmd, "time") == 0) {
+		cmd_time(argv[1]);
+	} else if (strcmp(cmd, "tz") == 0) {
+		cmd_tz(argv[1]);
+	} else if (strcmp(cmd, "sched") == 0) {
+		cmd_sched(argv[1], argv[2], argv[3], argv[4]);
+	} else if (strcmp(cmd, "unpair") == 0) {
+		cmd_unpair();
+	} else if (strcmp(cmd, "help") == 0) {
+		cmd_help();
+	} else if (cmd[0] == '+' || cmd[0] == '-') {
+		if (!parse_long(cmd, &value)) {
 			printk("err bad number\n");
 		} else if (servo_get_us() == 0) {
-			printk("err servo off, send an absolute value first\n");
+			printk("err servo limp, send an absolute value first\n");
 		} else {
 			move_to((long)servo_get_us() + value);
 		}
-	} else if (parse_int(text, &value)) {
+	} else if (parse_long(cmd, &value)) {
 		move_to(value);
 	} else {
 		printk("err unknown command, try help\n");

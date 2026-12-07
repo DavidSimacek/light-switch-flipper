@@ -7,7 +7,8 @@ Examples (Windows):
     python servo.py --list
     python servo.py COM5 1500        # 1500 us pulse
     python servo.py COM5 +10         # 10 us further
-    python servo.py COM5 off         # stop pulses, servo goes limp
+    python servo.py COM5 limp        # stop pulses, servo goes limp
+    python servo.py COM5 show        # calibration, time, pairing status
     python servo.py COM5 "?"         # current pulse
     python servo.py COM5             # interactive: type commands, empty line quits
 
@@ -55,7 +56,7 @@ def main():
     parser.add_argument(
         "commands",
         nargs="*",
-        help="commands to send in order: 1500, +10, -10, off, ?, help "
+        help="commands to send in order: 1500, +10, -10, limp, ?, on, off, show, help "
         "(none = interactive)",
     )
     parser.add_argument(
@@ -79,7 +80,7 @@ def main():
             ok = all(run(ser, c) for c in args.commands)
             return 0 if ok else 1
 
-        print("type a command (1500, +10, -10, off, ?, help); empty line quits")
+        print("type a command (1500, +10, -10, limp, ?, on, off, show, help); empty line quits")
         while True:
             try:
                 command = input("> ").strip()

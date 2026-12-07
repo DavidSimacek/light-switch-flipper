@@ -100,13 +100,50 @@ rest position leaves the toggle free, homing never flips the switch.
 Commands are text lines on the USB serial port (the same port as the
 console). Each command gets one reply line starting with `ok` or `err`.
 
+Raw pulses, for finding the end points (these bypass the motion profile):
+
 | Command | Effect                                                    |
 |---------|-----------------------------------------------------------|
 | `1500`  | output a 1500 µs pulse (clamped to the safety range)      |
 | `+10`   | 10 µs more than the current pulse (`-10` the other way)   |
-| `off`   | stop the pulses, the servo goes limp                      |
-| `?`     | report the current pulse (`ok 1500` or `ok off`)          |
-| `help`  | list the commands                                         |
+| `limp`  | stop the pulses, the servo goes limp                      |
+| `?`     | report the current pulse (`ok 1500` or `ok limp`)         |
+
+Flips and configuration (stored in flash, kept across power cuts):
+
+| Command | Effect |
+|---------|--------|
+| `on` / `off` | flip the switch with the stored motion profile (refused until calibrated) |
+| `idle` / `release` | go to the idle position / stop pulses |
+| `show` | calibration, end mode, switch state, clock, TZ, passkey/keys/bonds |
+| `set on .` | store the **current** pulse as the ON end point (also `off`, `idle`) |
+| `set <field> <n>` | `on`, `off`, `idle`, `kick_on`, `kick_off`, `kick_ms`, `travel_ms`, `return_ms` |
+| `set end <mode>` | `idle_release` (default), `idle_hold`, `stay_release`, `stay_hold` |
+| `passkey 123456` | BLE pairing passkey; write it on a sticker inside the cover |
+| `time <unix>` / `tz <POSIX TZ>` | set the clock / time zone, e.g. `tz CET-1CEST,M3.5.0,M10.5.0/3` |
+| `sched` | list the schedule; `sched 0 on 07:30 1111100` (days Mon..Sun), `sched 0 clear` |
+| `unpair` | forget all bonded phones and controller keys, clear schedule and TZ |
+| `help` | list the commands |
+
+A flip runs, for ON (OFF mirrored):
+1. optional pre-swing `kick_on` µs from idle towards the OFF side, held for `kick_ms`;
+2. `on`, held for `travel_ms`;
+3. the end mode: back to idle (`return_ms`) or stay there, then stop pulses or keep holding.
+
+### Calibration before assembly
+
+```
+1500            centre the slider (see MECH/README.md)
+set idle .
++50 / -50 ...   step until the toggle flips UP reliably, then
+set on .
+...             same towards DOWN
+set off .
+set kick_on 150     optional momentum swing
+on / off        test the full sequences
+passkey 482913  pick your own 6 digits
+show
+```
 
 Any serial terminal works (PuTTY, VS Code Serial Monitor; line ending CR or
 LF). Typed characters are not echoed.
@@ -120,7 +157,7 @@ Linux.
 python tools/servo.py --list            # list serial ports
 python tools/servo.py COM5 1500         # go to 1500 us
 python tools/servo.py COM5 +10          # step 10 us
-python tools/servo.py COM5 off          # release the servo
+python tools/servo.py COM5 limp         # release the servo
 python tools/servo.py COM5 "?"          # report the current pulse
 python tools/servo.py COM5              # interactive mode, empty line quits
 ```
@@ -165,4 +202,30 @@ otherwise it fails with "Access is denied". If the port vanished because the
 board reset, rerun `--list`.
 
 Always move in small steps near the ends. If the servo buzzes while standing
-still, it is pushing against something: back off or send `off`.
+still, it is pushing against something: back off or send `limp`.
+
+## Bluetooth
+
+The device advertises as `LSF-xxxx`. It is controlled by the Android app and by Home Assistant through a custom integration. The protocol and the security model are in [`docs/ble-protocol.md`](docs/ble-protocol.md). In short:
+
+- **Pairing** works only in the first **3 minutes after power-on** (flip the breaker), and only once a passkey has been set over USB. The phone asks for that passkey.
+- Every command must carry an HMAC made with a per-controller key. The device generates the key and hands it to the bonded phone. Home Assistant gets its own key, pasted from the app.
+- A connection without a valid key gets nothing and is dropped. Advertising backs off after each failure.
+- **Time:** every controller syncs the clock and TZ when it connects. The schedule runs on the device's own clock and pauses after a power cut until the next sync.
+
+`tools/ble_client.py` (`pip install bleak`) is a PC test client that follows the same protocol:
+
+```bash
+python tools/ble_client.py scan
+python tools/ble_client.py pair   LSF-1A2B          # within 3 min of power-on
+python tools/ble_client.py addkey LSF-1A2B --slot 0 # prints the key
+python tools/ble_client.py on     LSF-1A2B --key <32 hex>
+```
+
+### Unit tests
+
+The TZ/DST parser is tested under QEMU:
+
+```bash
+west build -p always -b qemu_cortex_m3 -d build-tz tests/tz -t run
+```

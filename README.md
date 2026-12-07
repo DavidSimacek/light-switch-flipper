@@ -12,8 +12,8 @@ be used by hand.
   switch and carries the actuator on the right toggle.
 - An **SG90** servo turns a pinion that drives a rack slider. Pegs on the
   slider push the toggle up or down.
-- A **Seeed XIAO nRF52840** (Nordic nRF52840) generates the servo signal. For now it is
-  controlled over USB serial.
+- A **Seeed XIAO nRF52840** (Nordic nRF52840) generates the servo signal. It is controlled over
+  Bluetooth LE (Android app, Home Assistant) and calibrated over USB serial.
 - Power comes from an **HLK-PM01** (100–240 VAC → 5 V) inside the electrical
   box. Only 5 V and GND go into the printed box, so the printed part carries no
   mains voltage.
@@ -27,7 +27,7 @@ be used by hand.
 | Folder | Contents |
 |--------|----------|
 | [`MECH/`](MECH/) | Parametric FreeCAD (Python, headless) model, print-ready STL/3MF, STEP files and renders. `MECH/archive/` holds earlier design versions. |
-| [`SW/`](SW/) | Zephyr RTOS firmware for the XIAO nRF52840: servo control over USB serial (also used to find the end points), plus `tools/servo.py`. |
+| [`SW/`](SW/) | Zephyr RTOS firmware for the XIAO nRF52840: servo control and calibration over USB serial, BLE control with a schedule (see `SW/docs/ble-protocol.md`), plus `tools/servo.py`. |
 
 ## Quick start
 
