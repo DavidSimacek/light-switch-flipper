@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="700" viewBox="0 0 780 700" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <title>XIAO nRF52840 flash map with MCUboot</title>
+  <rect x="0" y="0" width="780" height="700" rx="12" fill="#ffffff"/>
+
+  <text x="30" y="34" font-size="18" font-weight="600" fill="#111827">XIAO nRF52840 internal flash (1 MB), firmware update over BLE</text>
+  <text x="30" y="54" font-size="12" fill="#6b7280">Drawn to scale. High addresses at the top. Partitions: SW/boards/xiao_ble_fbl_partitions.dtsi</text>
+
+  <!-- Bar: x 160..400, top y 80, 0.56 px per kB -->
+  <!-- UF2 bootloader 0xF4000..0x100000, 48 kB -->
+  <rect x="160" y="80" width="240" height="26.88" fill="#e0e7ff" stroke="#4f46e5"/>
+  <text x="280" y="97.5" font-size="12" text-anchor="middle" fill="#312e81" font-weight="600">UF2 bootloader · 48 kB</text>
+
+  <!-- Settings storage 0xEC000..0xF4000, 32 kB -->
+  <rect x="160" y="106.88" width="240" height="17.92" fill="#fce7f3" stroke="#db2777"/>
+  <text x="280" y="119.8" font-size="11" text-anchor="middle" fill="#831843" font-weight="600">settings storage · 32 kB</text>
+
+  <!-- Slot 1 0x8F000..0xEC000, 372 kB -->
+  <rect x="160" y="124.8" width="240" height="208.32" fill="#fef3c7" stroke="#d97706"/>
+  <text x="280" y="222" font-size="15" text-anchor="middle" fill="#78350f" font-weight="600">slot 1</text>
+  <text x="280" y="241" font-size="12" text-anchor="middle" fill="#78350f">incoming update · 372 kB</text>
+
+  <!-- Slot 0 0x33000..0x8F000, 368 kB; used part from the bottom -->
+  <rect x="160" y="333.12" width="240" height="206.08" fill="#dcfce7" stroke="#16a34a"/>
+  <rect x="161" y="428.4" width="238" height="110.8" fill="#86efac"/>
+  <text x="280" y="372" font-size="15" text-anchor="middle" fill="#14532d" font-weight="600">slot 0</text>
+  <text x="280" y="391" font-size="12" text-anchor="middle" fill="#14532d">running firmware · 368 kB</text>
+  <text x="280" y="488" font-size="12" text-anchor="middle" fill="#14532d">signed app 1.1.0 · 198 kB used</text>
+
+  <!-- MCUboot 0x27000..0x33000, 48 kB -->
+  <rect x="160" y="539.2" width="240" height="26.88" fill="#e0e7ff" stroke="#4f46e5"/>
+  <text x="280" y="556.8" font-size="12" text-anchor="middle" fill="#312e81" font-weight="600">MCUboot · 48 kB</text>
+
+  <!-- Reserved 0x00000..0x27000, 156 kB -->
+  <rect x="160" y="566.08" width="240" height="87.36" fill="#f3f4f6" stroke="#9ca3af"/>
+  <text x="280" y="606" font-size="13" text-anchor="middle" fill="#4b5563" font-weight="600">reserved</text>
+  <text x="280" y="624" font-size="12" text-anchor="middle" fill="#4b5563">SoftDevice area · 156 kB</text>
+
+  <!-- Address labels -->
+  <g font-size="12" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace" fill="#374151" text-anchor="end">
+    <text x="150" y="84">0x100000</text>
+    <text x="150" y="104">0x0F4000</text>
+    <text x="150" y="128">0x0EC000</text>
+    <text x="150" y="337">0x08F000</text>
+    <text x="150" y="543">0x033000</text>
+    <text x="150" y="570">0x027000</text>
+    <text x="150" y="657">0x000000</text>
+  </g>
+  <g stroke="#9ca3af" stroke-width="1">
+    <line x1="152" y1="80" x2="160" y2="80"/>
+    <line x1="152" y1="106.88" x2="160" y2="106.88"/>
+    <line x1="152" y1="124.8" x2="160" y2="124.8"/>
+    <line x1="152" y1="333.12" x2="160" y2="333.12"/>
+    <line x1="152" y1="539.2" x2="160" y2="539.2"/>
+    <line x1="152" y1="566.08" x2="160" y2="566.08"/>
+    <line x1="152" y1="653.44" x2="160" y2="653.44"/>
+  </g>
+
+  <!-- Notes -->
+  <g font-size="12" fill="#374151">
+    <text x="420" y="97">Factory. USB drive after a double-tap reset.</text>
+
+    <text x="420" y="120" fill="#6b7280">Config (lsf) and BLE bonds (bt). Unchanged.</text>
+
+    <text x="420" y="214">Written over BLE (SMP) while the app runs.</text>
+    <text x="420" y="231" fill="#6b7280">One 4 kB sector larger than slot 0:</text>
+    <text x="420" y="246" fill="#6b7280">needed by MCUboot's swap using offset.</text>
+
+    <text x="420" y="380">The app MCUboot starts. After an update</text>
+    <text x="420" y="396">it holds the new image, slot 1 the old one</text>
+    <text x="420" y="412" fill="#6b7280">until the new image confirms itself.</text>
+
+    <text x="420" y="550">New. Started by the UF2 bootloader. Checks</text>
+    <text x="420" y="565">the signature, swaps, rolls back.</text>
+
+    <text x="420" y="614" fill="#6b7280">MBR and unused space. Not touched.</text>
+  </g>
+
+  <!-- Bracket: the old Application partition -->
+  <g stroke="#6b7280" stroke-width="1.2" fill="none">
+    <path d="M 712 124.8 h 8 v 441.28 h -8"/>
+  </g>
+  <text x="732" y="345" font-size="12" fill="#6b7280" transform="rotate(90 732 345)" text-anchor="middle">board's old "Application" partition, 788 kB</text>
+
+  <!-- Legend -->
+  <g font-size="12" fill="#374151">
+    <rect x="160" y="672" width="12" height="12" fill="#e0e7ff" stroke="#4f46e5"/>
+    <text x="178" y="682">bootloaders</text>
+    <rect x="270" y="672" width="12" height="12" fill="#dcfce7" stroke="#16a34a"/>
+    <text x="288" y="682">running image</text>
+    <rect x="390" y="672" width="12" height="12" fill="#fef3c7" stroke="#d97706"/>
+    <text x="408" y="682">update image</text>
+    <rect x="500" y="672" width="12" height="12" fill="#fce7f3" stroke="#db2777"/>
+    <text x="518" y="682">persistent data</text>
+  </g>
+</svg>

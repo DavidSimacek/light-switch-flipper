@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <app_version.h>
 #include <psa/crypto.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
@@ -14,7 +15,8 @@
 #include "servo.h"
 #include "tz.h"
 
-#define FW_VERSION 0x0100 /* 1.0 */
+/* From SW/VERSION, the same version MCUboot and the update tools see. */
+#define FW_VERSION ((APP_VERSION_MAJOR << 8) | APP_VERSION_MINOR)
 
 #define STATE_LEN 18
 #define MOTION_LEN 17

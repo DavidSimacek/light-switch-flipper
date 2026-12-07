@@ -30,3 +30,8 @@ manifest:
           # HMAC that authenticates every control frame.
           - mbedtls
           - tf-psa-crypto # Mbed TLS 4.x keeps its PSA core here
+          # Bootloader for firmware update over BLE: checks the image
+          # signature, swaps the slots and rolls back a bad update.
+          - mcuboot
+          # CBOR encoding for MCUmgr/SMP, the firmware update protocol.
+          - zcbor

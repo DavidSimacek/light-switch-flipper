@@ -1,75 +1,230 @@
-# Firmware update over Bluetooth (FBL / BLE DFU): handoff notes
+# Firmware update over Bluetooth (FBL / BLE DFU)
 
-Status: **discussed, not started.** Nothing in the firmware has changed yet. The next step
-is to write an implementation plan and get it approved before touching code.
-Source: Claude Code session `4af3846a-ecd5-4681-b06d-afd9cec2f580` (2026-12-07, ~00:22–00:50).
+Status: **built, not yet tested on hardware.** The firmware builds with MCUboot and
+MCUmgr/SMP, the images are signed with our own key, and older versions are refused. Still
+open: the first boot on the board and an end-to-end update (see [Open points](#open-points)).
 
-## Approach agreed in principle
+The device sits sealed behind the cover with no USB access, so new firmware has to arrive
+over the air. Zephyr's standard stack does this: **MCUboot** (bootloader) and **MCUmgr/SMP
+over BLE** (update protocol). Both come with upstream Zephyr 4.4.
 
-Zephyr's standard stack: **MCUboot** (bootloader) + **MCUmgr / SMP over BLE** (update protocol).
-Both are in upstream Zephyr 4.4, which the project already uses.
+## Two bootloaders, one boot chain
 
-How an update works:
-1. The client uploads the new image over BLE into slot 1 while the old firmware keeps running.
-2. Reboot: MCUboot checks the image signature and swaps it in.
-3. The new image starts in test mode and confirms itself once healthy (config loaded, BLE
-   advertising). If it crashes or never confirms, MCUboot rolls back on the next reboot.
-4. A power cut during a swap is safe: the swap resumes on the next boot.
+The board keeps the factory **UF2 bootloader** and gains **MCUboot**. They don't compete:
+they run one after the other at every boot, and each one is a different way in.
 
-## Proposed flash layout (XIAO nRF52840, internal flash only)
-
-```
-0x00000  reserved (SoftDevice area, unused)        156 kB
-0x27000  MCUboot                                   ~48 kB
-         slot 0: running firmware                 ~368 kB
-         slot 1: incoming update                  ~368 kB
-0xEC000  settings storage (unchanged)               32 kB
-0xF4000  UF2 bootloader (unchanged)                 48 kB
+```mermaid
+flowchart LR
+    P([power on / reset]) --> U["UF2 bootloader<br/>0xF4000 · factory"]
+    U -- "double-tap reset" --> D[["USB drive<br/>copy a .uf2"]]
+    U -- "normal boot" --> M["MCUboot<br/>0x27000 · new"]
+    M -- "signature OK" --> A["firmware<br/>slot 0 · 0x33000"]
+    A -. "BLE update (SMP)<br/>writes slot 1" .-> S[("slot 1")]
+    S -. "next boot: swap" .-> M
 ```
 
-The firmware was ~190 kB at the time, so the slots have room. The XIAO's stock UF2 bootloader
-starts whatever is at 0x27000, so MCUboot sits there. USB/UF2 stays as the recovery path
-whenever the cover is off. The 2 MB external flash could hold slot 1 instead; this was judged
-not worth the extra MCUboot complexity.
+| | UF2 bootloader | MCUboot |
+|---|---|---|
+| Where | `0xF4000`, factory | `0x27000` |
+| Runs | first, on every boot | second, started by the UF2 bootloader |
+| Normal boot | hands over at once | checks the signature, starts slot 0 |
+| Update path | USB drive after a double-tap reset | BLE (SMP), bonded phone only |
+| Signature check | no | yes, our ECDSA P-256 key |
+| Rollback | no | yes |
+| Needs the cover off | yes | no |
 
-## Security requirements
+The UF2 bootloader sits above MCUboot. Over USB it can overwrite anything, MCUboot
+included, so the cable is always the way back from a broken image or a lost key. That
+also explains why USB has no signature check: having the board in your hands is the
+access control.
 
-- **Signed images only**: ECDSA P-256 or Ed25519, with our own key. Never the public MCUboot test key.
-- **Signing key outside git**, backed up. Losing it means updates only over USB.
-- **Update service only for the bonded phone**: SMP requires an authenticated, encrypted link
-  (the LESC passkey pairing from `ble-protocol.md`). Unpaired devices and Home Assistant cannot use it.
-- **No downgrades**: MCUboot refuses images older than the running one.
-- **Don't use** the stock XIAO bootloader's own BLE DFU: it accepts unsigned images and has no
-  access control.
+The UF2 bootloader also has a BLE update mode of its own. It accepts unsigned images
+and has no access control, so **we don't use it**. It's only active in bootloader mode,
+which needs a double-tap on the reset button (cover off) or the firmware asking for it,
+and ours never asks.
 
-## Firmware changes needed
+## Flash layout
 
-1. **Build**: enable MCUboot via sysbuild (`sysbuild.conf`); add `mcuboot` to `west.yml`.
-   The build then produces `zephyr.signed.bin`.
-2. **Flash layout**: board overlay splitting the 788 kB app area as above. Settings storage
-   and the UF2 bootloader are untouched.
-3. **Signing key**: generate it, keep it out of git, point the build at it.
-4. **`prj.conf`**: MCUmgr over BLE (image + OS management), authenticated link required,
-   larger BLE buffers for upload speed.
-5. **Code (~20 lines)**: self-confirm after a healthy boot; embed the firmware version so
-   `GET_STATE` and the update tools agree.
-6. **One-time USB install** of the first MCUboot build (UF2), before the cover is closed.
+![Flash map](fbl-flash-map.svg)
 
-Motion, schedule and the existing BLE protocol don't change. SMP is a second BLE service
-next to ours.
+| Address | Size | Partition | Notes |
+|---|---|---|---|
+| `0x00000` | 156 kB | reserved | SoftDevice area (MBR), not touched |
+| `0x27000` | 48 kB | `boot_partition` | MCUboot, ~29 kB used |
+| `0x33000` | 368 kB | `slot0_partition` | running firmware, ~198 kB used (1.1.0) |
+| `0x8F000` | 372 kB | `slot1_partition` | incoming update. One 4 kB sector more than slot 0, needed by *swap using offset* |
+| `0xEC000` | 32 kB | `storage_partition` | settings: config and BLE bonds. Unchanged, so they survive updates |
+| `0xF4000` | 48 kB | `uf2_partition` | UF2 bootloader, read-only |
 
-## Clients (no custom client needed)
+Source: `boards/xiao_ble_fbl_partitions.dtsi`. It is shared by the app
+(`boards/xiao_ble.overlay`, runs from slot 0) and MCUboot (`sysbuild/mcuboot.overlay`, runs
+from `boot_partition`), so the two can never disagree on an address. It replaces the board's
+788 kB "Application" partition. The 2 MB QSPI flash is not used.
 
-- **Phone**: nRF Connect Device Manager (Nordic, Android/iOS): pick the device and the signed
-  image, then upload. It handles test-boot and confirm. Its open-source library can be
-  embedded in our Android app later for an "Update firmware" button.
+## Update over BLE, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as You
+    participant P as Phone<br/>(nRF Connect Device Manager)
+    participant A as Firmware<br/>(slot 0, old)
+    participant M as MCUboot
+    participant F as Flash
+
+    U->>P: pick device + zephyr.signed.bin
+    P->>A: connect, encrypt with the passkey bond
+    Note over A: SMP needs an authenticated link:<br/>no bond, no access
+    P->>A: SMP image upload, first chunk (image header)
+    alt version not higher than the running one
+        A-->>P: refused (no downgrades)
+    end
+    loop image chunks
+        P->>A: SMP image upload
+        A->>F: write slot 1
+    end
+    Note over A,F: switch keeps working during upload
+    P->>A: SMP image test (hash)
+    A->>F: mark slot 1 "test"
+    P->>A: SMP reset
+    A->>M: reboot
+    M->>F: check slot 1 signature (our key)
+    alt signature bad or missing
+        M->>A: start the old firmware, nothing changed
+    else signature good
+        M->>F: swap slot 0 and slot 1
+        M->>A: start the NEW firmware (test mode)
+        A->>A: servo, config and BLE come up?
+        alt healthy
+            Note over A: wait 30 s
+            A->>F: confirm image (kept for good)
+            A->>F: erase the old image in slot 1
+        else unhealthy, crash or power cut
+            A->>M: reboot
+            M->>F: swap back
+            M->>A: start the old firmware again
+        end
+    end
+```
+
+- **Rollback**: a new image runs in test mode until it confirms itself (`src/fbl.c`).
+  Confirmation comes 30 s after a healthy boot, meaning the servo, config and BLE all came up.
+  Unhealthy at boot: the firmware reboots and MCUboot puts the old image back. A crash
+  or power cut before the confirmation gives the same result. A hang without a crash is
+  not caught (no watchdog yet).
+- **Power cut during the swap**: safe. MCUboot keeps its progress in the slot trailers and
+  finishes the swap on the next boot.
+- **Already confirmed images** (normal boots, USB installs) are never rebooted by `fbl.c`,
+  so a broken config can't cause a boot loop.
+
+## Security
+
+- **Signed images only.** ECDSA P-256 with our own key. MCUboot refuses anything else,
+  including images signed with MCUboot's public test key (checked).
+- **The signing key is not in git.** It lives in `keys/lsf-fbl-signing-p256.pem` at the
+  workspace root, which `.gitignore` excludes. **Back it up somewhere else.** Without it,
+  updates only work over USB with the cover off, after installing a new MCUboot with a new key.
+- **Only the bonded phone.** The SMP service requires an encrypted, authenticated link
+  (`CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN`), and our only way to get one is the LESC
+  passkey pairing in the 3-minute window after power-on (`ble-protocol.md`). Home Assistant
+  and strangers use HMAC-keyed frames without a bond, so they can't reach SMP.
+- **No downgrades over BLE** (`src/fbl.c`). MCUboot's own check only works in
+  overwrite-only mode, which has no rollback, so the app does it instead and we keep
+  rollback. It covers both ways an old image could get started:
+  - **Upload:** the first chunk carries the image header. An image whose version is
+    not higher than the running one is refused before anything is written.
+  - **Old image left in slot 1:** after an update, slot 1 holds the previous version,
+    which is what rollback needs. A phone could otherwise mark it "test" and boot it
+    without any upload. As soon as the new image confirms itself, the old one is erased.
+    This is also checked at every boot, in case a power cut interrupted the erase.
+
+  USB is not restricted: anyone with the cover off can install anything, including older
+  firmware. That's the recovery path. Version order is major.minor.patch from `VERSION`
+  (the `+build` part is ignored), so **every release needs a higher `VERSION`**.
+
+## Building
+
+```bash
+cd SW
+west build --sysbuild -p always -b xiao_ble .
+```
+
+Sysbuild builds two images, MCUboot and the app, and signs the app. Then
+`sysbuild/CMakeLists.txt` runs `tools/fbl_uf2.py` to make the files you install:
+
+| File | What | Use |
+|---|---|---|
+| `build/lsf-full.uf2` | MCUboot + signed app | first install, recovery (USB) |
+| `build/lsf-update.uf2` | signed app only | update over USB when MCUboot is on the board |
+| `build/SW/zephyr/zephyr.signed.bin` | signed app | update over BLE |
+
+The app's own `zephyr.uf2` is switched off: it would be unsigned, and MCUboot would refuse
+it. The version comes from `SW/VERSION`. It is signed into the image and reported in
+`GET_STATE` (major.minor), so the phone tools and our protocol agree. Bump it for every release.
+
+One-time setup on a new machine:
+
+```bash
+# Python packages for MCUboot's imgtool (signing)
+pip install -r bootloader/mcuboot/scripts/requirements.txt
+# The signing key: restore it from your backup to keys/lsf-fbl-signing-p256.pem.
+# Only for a brand-new key (devices with the old MCUboot then need USB once):
+python bootloader/mcuboot/scripts/imgtool.py keygen -k keys/lsf-fbl-signing-p256.pem -t ecdsa-p256
+```
+
+## Installing
+
+**First time (cover off, USB):** double-tap reset and copy `build/lsf-full.uf2` to the
+drive. This replaces the old firmware with MCUboot plus the app in one go. It must be a
+single file: the UF2 bootloader resets after each copy, and MCUboot alone would have
+nothing to boot.
+
+**Updates over BLE (cover on):** the phone must be bonded (passkey, 3-minute window after power-on).
+
+- **Phone**: nRF Connect Device Manager (Nordic, Android/iOS). Pick the device, pick
+  `zephyr.signed.bin`, choose "Test and confirm" and start the upload. It handles test,
+  reset and confirmation. Its open-source library can later give our Android app an
+  "Update firmware" button.
 - **PC (Windows)**: `smpmgr` (Python, uses bleak like `tools/ble_client.py`), e.g.
-  `smpmgr --ble LSF-1A2B upgrade build/zephyr/zephyr.signed.bin`. AuTerm (GUI, also over USB
-  serial). The Go `mcumgr` has poor BLE support on Windows.
+  `smpmgr --ble LSF-1A2B upgrade build/SW/zephyr/zephyr.signed.bin`.
+  The PC must be bonded with the device first (`python tools/ble_client.py pair`).
 
-## Costs and open risks
+**Updates over USB:** copy `build/lsf-update.uf2` instead (keeps MCUboot), or
+`lsf-full.uf2` (rewrites both).
 
-- About 50 kB flash for MCUboot, plus 20–30 kB for the update service.
-- **Not yet verified**: that the stock UF2 bootloader starts MCUboot cleanly at 0x27000 on
-  this board. Test this first.
-- Firmware size has grown since (BLE, scheduler): re-check that it fits a ~368 kB slot.
+Both UF2 files also blank the last 4 kB of slot 0 and slot 1. That's where MCUboot keeps
+its swap state (the trailer). A USB copy only writes the image, so an old trailer could
+otherwise survive and make MCUboot swap or revert unexpectedly. With no trailer, MCUboot
+boots slot 0 as an already confirmed image.
+
+## Files
+
+| File | Role |
+|---|---|
+| `sysbuild.conf` | turns on MCUboot, swap using offset, ECDSA P-256, key path |
+| `sysbuild/mcuboot.conf`, `sysbuild/mcuboot.overlay` | MCUboot for the XIAO: no console, same layout |
+| `sysbuild/CMakeLists.txt`, `tools/fbl_uf2.py` | make `lsf-full.uf2` and `lsf-update.uf2`, blank the trailers |
+| `boards/xiao_ble_fbl_partitions.dtsi` | the flash layout above |
+| `prj.conf` | MCUmgr (image + OS groups) over BLE, authenticated link only, upload hook, larger BLE buffers |
+| `src/fbl.c` | test-boot check (confirm after 30 s, or reboot to revert); no downgrades (upload check, erase old slot 1) |
+| `VERSION` | firmware version: signed into the image, reported in `GET_STATE`, must rise with every release |
+| `west.yml` | adds the `mcuboot` and `zcbor` modules |
+
+Costs: MCUboot ~29 kB of its 48 kB. The update service adds ~12 kB to the app and
+~16 kB of RAM, mostly for the larger BLE buffers.
+
+## Open points
+
+1. **First boot on the board.** Not tested yet: that the UF2 bootloader starts MCUboot
+   at `0x27000` and MCUboot starts the app. Install `lsf-full.uf2` with the cover off and
+   check that the serial port and BLE come up. If it fails, USB still works, so copy the old
+   firmware back.
+   Also check that the UF2 bootloader accepts the blank trailer blocks at `0x8E000` and
+   `0xEB000`. They lie inside its application area, but this hasn't been tried.
+2. **BLE update end-to-end.** Bond the phone, upload a build with a higher `VERSION`,
+   watch for `fbl: new firmware confirmed` and then `fbl: old image ... erased from slot 1`
+   on the serial port.
+3. **Rollback.** An image that fails at boot must come back as the old version.
+4. **Downgrade.** Upload the same or a lower version: it must be refused
+   (`fbl: refused upload` on the serial port, an error in the app).
+5. **Watchdog** (optional): would also revert an image that hangs instead of crashing.

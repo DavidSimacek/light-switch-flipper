@@ -58,21 +58,45 @@ imported modules only go shallow with the `--fetch-opt` flag.
 
 ## Compiling
 
+The firmware runs behind **MCUboot**, so it can be updated over Bluetooth
+(details, flash map and diagrams: [`docs/fbl-over-ble.md`](docs/fbl-over-ble.md)).
+The build therefore needs sysbuild and the signing key.
+
+One-time setup: install the signing tool's Python packages and put the
+signing key at `keys/lsf-fbl-signing-p256.pem` (workspace root, ignored by
+git; restore it from your backup, never commit it):
+
+```bash
+pip install -r ../bootloader/mcuboot/scripts/requirements.txt
+```
+
+Then:
+
 ```bash
 cd SW
 source ../.venv/bin/activate
-west build -b xiao_ble .
+west build --sysbuild -b xiao_ble .
 ```
 
 For a full clean rebuild, add `-p always`:
 
 ```bash
-west build -p always -b xiao_ble .
+west build --sysbuild -p always -b xiao_ble .
 ```
 
-A successful build produces `build/zephyr/zephyr.uf2`.
+A successful build produces:
 
-## Flashing
+| File | Use |
+|---|---|
+| `build/lsf-full.uf2` | MCUboot + signed firmware: first install and recovery over USB |
+| `build/lsf-update.uf2` | signed firmware only: update over USB when MCUboot is installed |
+| `build/SW/zephyr/zephyr.signed.bin` | signed firmware: update over Bluetooth |
+
+Bump `VERSION` for every release: it is signed into the image and shown by
+the update tools and `GET_STATE`. Over Bluetooth only a **higher** version is
+accepted (no downgrades); USB accepts anything.
+
+## Flashing over USB
 
 1. **Enter bootloader mode** — double-tap the reset button quickly (both
    presses within ~0.5s). If it doesn't take, unplug the USB cable, press
@@ -80,14 +104,26 @@ A successful build produces `build/zephyr/zephyr.uf2`.
    release after ~1-2s.
 2. The board mounts as a USB mass-storage drive (may be labeled
    `XIAO-SENSE` even on a plain, non-Sense board).
-3. Copy the firmware onto the mounted drive (run from `SW/`):
+3. Copy the firmware onto the mounted drive (run from `SW/`). The first
+   time, and to recover, use `lsf-full.uf2`; after that `lsf-update.uf2` is enough:
    ```bash
-   cp build/zephyr/zephyr.uf2 /media/$USER/XIAO-SENSE/
+   cp build/lsf-full.uf2 /media/$USER/XIAO-SENSE/
    ```
    If the drive has a different label, check `ls /media/$USER/` and use
-   that name instead.
+   that name instead. On Windows, copy the file to the drive in Explorer.
 4. The drive disappearing right after the copy is success — the bootloader
    flashes the file and resets into the new application.
+
+The old `build/zephyr/zephyr.uf2` no longer exists: an unsigned image would
+not start under MCUboot.
+
+## Updating over Bluetooth
+
+With the cover closed, the bonded phone (passkey pairing, see below) updates
+the firmware with **nRF Connect Device Manager**: pick the device, pick
+`zephyr.signed.bin`, "Test and confirm". The new firmware confirms itself
+after a healthy boot and is rolled back otherwise. See
+[`docs/fbl-over-ble.md`](docs/fbl-over-ble.md).
 
 ## Controlling the servo
 

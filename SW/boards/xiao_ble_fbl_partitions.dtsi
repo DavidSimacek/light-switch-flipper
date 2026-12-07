@@ -1,0 +1,54 @@
+/*
+ * Flash layout for firmware update over BLE (docs/fbl-over-ble.md).
+ * Shared by the app (boards/xiao_ble.overlay) and MCUboot
+ * (sysbuild/mcuboot.overlay): both must agree on every address.
+ *
+ * Replaces the board's UF2 layout, whose 788 kB "Application" partition
+ * is split into MCUboot plus two image slots. The SoftDevice area, the
+ * settings storage and the UF2 bootloader stay where they were.
+ *
+ * 0x00000 reserved (SoftDevice area, unused)   156 kB
+ * 0x27000 MCUboot                               48 kB  started by UF2 bootloader
+ * 0x33000 slot 0: running firmware             368 kB
+ * 0x8f000 slot 1: incoming update              372 kB  one sector more (swap using offset)
+ * 0xec000 settings storage (lsf, bt keys)       32 kB  unchanged
+ * 0xf4000 UF2 bootloader                        48 kB  unchanged, USB recovery
+ */
+
+/*
+ * The board's chosen code partition points at a node deleted below: drop it
+ * here, and the file that includes this one picks slot 0 or MCUboot.
+ */
+/ {
+	chosen {
+		/delete-property/ zephyr,code-partition;
+	};
+};
+
+/delete-node/ &code_partition;
+/delete-node/ &boot_partition;
+
+&flash0 {
+	partitions {
+		boot_partition: partition@27000 {
+			label = "mcuboot";
+			reg = <0x00027000 0x0000c000>;
+		};
+
+		slot0_partition: partition@33000 {
+			label = "image-0";
+			reg = <0x00033000 0x0005c000>;
+		};
+
+		slot1_partition: partition@8f000 {
+			label = "image-1";
+			reg = <0x0008f000 0x0005d000>;
+		};
+
+		uf2_partition: partition@f4000 {
+			label = "UF2";
+			read-only;
+			reg = <0x000f4000 0x0000c000>;
+		};
+	};
+};

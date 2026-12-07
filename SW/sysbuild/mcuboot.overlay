@@ -1,0 +1,9 @@
+/* MCUboot uses the same flash layout as the app, and runs from its own
+ * partition. */
+#include "../boards/xiao_ble_fbl_partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};
