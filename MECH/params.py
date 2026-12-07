@@ -134,8 +134,6 @@ TOP_RAIL_TAB_W = 8.0      # end tabs (x width) carrying the cover screws, one at
 XIAO_W, XIAO_L = 17.8, 21.0  # board outline x, y                       # MEASURE
 XIAO_X0, XIAO_Y0 = 41.6, 23.0
 XIAO_RECESS = 1.0
-CAP_D, CAP_L = 8.0, 12.0     # 470 uF / 10 V electrolytic, lying along X  # MEASURE
-CAP_X0, CAP_YC = 42.0, 48.6
 
 # --- Cover --------------------------------------------------------------------
 # The cover only encloses the servo / electronics side. The toggle, the plate
@@ -152,6 +150,27 @@ SLOT_CLEAR = 0.5           # slot top above the pegs, slot ends beyond the peg t
 # base posts only on the +X side: the slider is fed in at +Y and the top rail at
 # -Y, both along x 24..41; the toggle side of the cover is held by the top rail tabs
 COVER_BOSSES = [(57.4, 50.6), (57.4, -9.5)]   # -9.5: clears the pinion tips
+
+# --- Cover art: 4-colour flush inlay (AMS) -------------------------------------
+# A light switch (ON) wired to a snowman, inlaid INLAY_D into the cover's outer face.
+# Printed face-down, so the inlay is the first layers. Colours: cover ice blue,
+# snowman + switch plate white, outlines/hat/cable black, carrot nose + toggle bat orange.
+# All sizes in mm on the face; +Y is up on the wall. Lines >= INLAY_LINE, dots INLAY_DOT_D.
+INLAY_D = 0.6              # 3 layers of 0.2
+INLAY_LINE = 1.2           # 3 lines of 0.4
+INLAY_DOT_D = 1.6
+INLAY_SCREW_CLEAR = 1.5    # art -> cover screw-head recess, minimum
+INLAY_EDGE_CLEAR = 2.5     # art -> outer edge of the face, minimum
+SNOW_R = (9.0, 6.5, 4.5)   # bottom, middle, head ball radii
+SNOW_OVERLAP = 1.0         # how far each ball sinks into the one below
+HAT_BRIM = (12.0, 1.6)     # w, h
+HAT_CROWN = (7.0, 7.0)     # w, h
+ARM_REACH = (7.5, 5.0)     # arm tip beyond the middle ball (x), rise (y)
+SW_PLATE = (13.0, 22.0)    # switch icon: plate w, h (frame INLAY_LINE wide)
+SW_SLOT = (4.4, 9.0)       # toggle slot w, h
+SW_BAT = (2.8, 3.6, 6.0)   # toggle bat: root w, tip w, length (points up = ON)
+CABLE_GAP = 14.0           # switch top -> bottom of the snowman
+CABLE_WIGGLE = 4.5         # sideways swing of the cable (half a sine)
 # Gusset ribs at the foot of each column: (x, y, column r, top z of the column, directions)
 # directions in degrees (0 = +X, 90 = +Y); only where nothing else is in the way.
 RIB_T = 1.6        # rib thickness (4 lines of 0.4)
@@ -221,7 +240,7 @@ assert STOP_Y - (-SLIDER_Y0 + STROKE_DOWN_MAX) >= STOP_OVERTRAVEL - 1e-9
 
 COVER_INNER_TOP = TOP_RAIL_Z1                        # ceiling rests on the top rail
 _tab_z = SERVO_BOTTOM + SERVO_TAB_Z
-COLUMN_RIBS = [   # ((x, y), column r, column top z, rib directions) -- away from servo, XIAO, cap, cover walls
+COLUMN_RIBS = [   # ((x, y), column r, column top z, rib directions) -- away from servo, XIAO, cover walls
     ((SERVO_SHAFT_X, SERVO_HOLES_Y[0]), SERVO_BOSS_R, _tab_z, (0, 180, 270)),
     ((SERVO_SHAFT_X, SERVO_HOLES_Y[1]), SERVO_BOSS_R, _tab_z, (0, 180)),
     (COVER_BOSSES[1], COVER_BOSS_R, COVER_INNER_TOP, (90, 180, 270)),
@@ -237,6 +256,23 @@ assert RAIL_BX0 - COVER_X0 >= 1.0, "toggle-side wall too thin"
 COVER_Z0 = BASE_TOP
 COVER_Z1 = COVER_INNER_TOP + COVER_TOP_T
 INNER_Y = BASE_Y - COVER_WALL                        # inside of the cover end walls
+
+# cover art layout, centred on the face: switch at the bottom, snowman above it
+_snow_h = 2 * sum(SNOW_R) - 2 * SNOW_OVERLAP + (HAT_BRIM[1] - SNOW_OVERLAP) + HAT_CROWN[1]
+ART_H = SW_PLATE[1] + CABLE_GAP + _snow_h
+ART_X = (COVER_X0 + COVER_X1) / 2
+ART_Y0 = -ART_H / 2                                  # bottom of the switch icon
+SW_YC = ART_Y0 + SW_PLATE[1] / 2
+SNOW_Y0 = ART_Y0 + SW_PLATE[1] + CABLE_GAP           # bottom of the bottom ball
+SNOW_C = []                                          # ball centres (y)
+_y = SNOW_Y0
+for _r in SNOW_R:
+    SNOW_C.append(_y + _r)
+    _y += 2 * _r - SNOW_OVERLAP
+assert ART_H <= 2 * (BASE_Y - INLAY_EDGE_CLEAR), "cover art too tall for the face"
+assert 2 * (SNOW_R[1] + ARM_REACH[0]) + INLAY_LINE <= COVER_X1 - COVER_X0 - 2 * INLAY_EDGE_CLEAR, \
+    "snowman arms too wide for the face"
+assert INLAY_D <= COVER_TOP_T - 1.0, "inlay too deep for the cover top"
 
 # highest point of the bat over its whole throw (it passes 0 deg by hand)
 # peg underside runs from the tip-face bottom down to the slider body (45 deg, or flat

@@ -19,8 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 IMG = os.path.join(HERE, "out", "img")
 
 COL = {
-    "base": "#AFA9EC", "top_rail": "#8A80E0", "slider": "#5DC9A5", "pinion": "#F0997B", "cover": "#B4B2A9",
-    "servo": "#2a4dbd", "horn": "#FFFFFF", "xiao": "#3B6D11", "cap": "#1f3f8f",
+    "base": "#AFA9EC", "top_rail": "#8A80E0", "slider": "#5DC9A5", "pinion": "#F0997B", "cover": "#A9CFE8",
+    "inlay_white": "#FAFAF7", "inlay_black": "#141414", "inlay_orange": "#F07A1E",
+    "servo": "#2a4dbd", "horn": "#FFFFFF", "xiao": "#3B6D11",
     "plate_screws": "#888780",
     "wall_plate": "#E6E3DA", "toggle_right": "#D3D1C7", "toggle_left": "#D3D1C7",
 }
@@ -79,7 +80,7 @@ def draw_section(ax, shapes, normal, d, axes, order, dashed=()):
 
 def fig_section_y0(S, asm):
     fig, ax = plt.subplots(figsize=(9, 7))
-    order = ["base", "plate_screws", "servo", "xiao", "cap", "slider", "top_rail", "pinion", "horn",
+    order = ["base", "plate_screws", "servo", "xiao", "slider", "top_rail", "pinion", "horn",
              "cover", "toggle_right"]
     draw_section(ax, asm, V(0, 1, 0), 0.0, ("x", "z"), order,
                  dashed=[("peg", asm["slider"], (P.PEG_Y0 + P.PEG_Y1) / 2)])
@@ -97,7 +98,7 @@ def fig_section_y0(S, asm):
 
 def fig_plans(S, asm):
     fig, axs = plt.subplots(1, 4, figsize=(22, 6.5))
-    order = ["base", "plate_screws", "servo", "xiao", "cap", "slider", "top_rail", "pinion", "horn", "cover",
+    order = ["base", "plate_screws", "servo", "xiao", "slider", "top_rail", "pinion", "horn", "cover",
              "toggle_right"]
     for ax, z, t in zip(axs, (3.0, 9.0, 15.2, 35.5),
                         ("Z=3 (plate: openings, screw slots, cable hole)", "Z=9 (T-slot, XIAO)",
@@ -120,28 +121,54 @@ def _mesh(shape):
     return pts[tri]
 
 
-def fig_iso(asm, name, keys, elev=28, azim=-60, explode=None):
+ART = ["inlay_white", "inlay_black", "inlay_orange"]
+
+
+def fig_cover_art(asm):
+    """The cover's outer face as printed: a section just under the surface, through the inlay."""
+    fig, ax = plt.subplots(figsize=(4.6, 8))
+    draw_section(ax, asm, V(0, 0, 1), P.COVER_Z1 - P.INLAY_D / 2, ("x", "y"), ["cover"] + ART)
+    ax.set_xlim(P.COVER_X0 - 3, P.COVER_X1 + 3)
+    ax.set_ylim(-P.BASE_Y - 3, P.BASE_Y + 3)
+    ax.set_aspect("equal")
+    ax.set_title(f"Cover face, inlay {P.INLAY_D} mm deep", fontsize=10)
+    ax.set_xlabel("X (mm)")
+    ax.set_ylabel("Y (mm), up on the wall")
+    fig.tight_layout()
+    fig.savefig(os.path.join(IMG, "cover_art.png"), dpi=150)
+    plt.close(fig)
+
+
+def fig_iso(asm, name, keys, elev=28, azim=-60, explode=None, opaque=False):
     fig = plt.figure(figsize=(9, 8))
     ax = fig.add_subplot(projection="3d")
     light = np.array([0.4, -0.5, 0.8])
     light /= np.linalg.norm(light)
-    all_t, all_c = [], []
-    for k in keys:
-        tris = _mesh(asm[k])
-        if explode and k in explode:
-            tris = tris + np.array(explode[k])
-        n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
-        n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
-        shade = 0.45 + 0.55 * np.abs(n @ light)
-        base = np.array(matplotlib.colors.to_rgb(COL.get(k, "#ccc")))
-        fc = np.clip(base[None, :] * shade[:, None], 0, 1)
-        a = np.full((len(fc), 1), 0.3 if k == "cover" else 1.0)
-        all_t.append(tris)
-        all_c.append(np.hstack([fc, a]))
-    # one collection -> matplotlib depth-sorts per triangle across parts
-    pc = Poly3DCollection(np.concatenate(all_t), facecolors=np.concatenate(all_c),
-                          edgecolors="none")
-    ax.add_collection3d(pc)
+    layers = [[k for k in keys if k not in ART], [k for k in keys if k in ART]]
+    if opaque:   # a closed cover hides everything under it: draw it after the rest
+        layers = [[k for k in layers[0] if k != "cover"], ["cover"] if "cover" in keys else [], layers[1]]
+    # the cover art sits on the outermost face, seen from above it is never hidden: draw it last
+    ax.computed_zorder = len([l for l in layers if l]) == 1
+    for layer in layers:
+        all_t, all_c = [], []
+        for k in layer:
+            tris = _mesh(asm[k])
+            if explode and k in explode:
+                tris = tris + np.array(explode[k])
+            n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+            n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
+            shade = 0.45 + 0.55 * np.abs(n @ light)
+            base = np.array(matplotlib.colors.to_rgb(COL.get(k, "#ccc")))
+            fc = np.clip(base[None, :] * shade[:, None], 0, 1)
+            a = np.full((len(fc), 1), 0.3 if k == "cover" and not opaque else 1.0)
+            all_t.append(tris)
+            all_c.append(np.hstack([fc, a]))
+        if not all_t:
+            continue
+        # one collection per layer -> matplotlib depth-sorts per triangle across its parts
+        pc = Poly3DCollection(np.concatenate(all_t), facecolors=np.concatenate(all_c),
+                              edgecolors="none")
+        ax.add_collection3d(pc)
     ax.set_xlim(-65, 65)
     ax.set_ylim(-60, 60)
     ax.set_zlim(0, 130 if explode else 65)
@@ -157,12 +184,15 @@ def render_all(S, asm):
     os.makedirs(IMG, exist_ok=True)
     fig_section_y0(S, asm)
     fig_plans(S, asm)
-    inner = ["base", "plate_screws", "servo", "xiao", "cap", "slider", "top_rail", "pinion", "horn",
+    inner = ["base", "plate_screws", "servo", "xiao", "slider", "top_rail", "pinion", "horn",
              "toggle_right", "toggle_left"]
     fig_iso(asm, "iso_open.png", inner)
-    fig_iso(asm, "iso_closed.png", inner + ["cover"])
-    fig_iso(asm, "iso_exploded.png", inner + ["cover"],
+    fig_cover_art(asm)
+    fig_iso(asm, "iso_closed.png", inner + ["cover"] + ART)
+    fig_iso(asm, "iso_finished.png", ["base", "plate_screws", "slider", "toggle_right", "toggle_left", "cover"] + ART,
+            opaque=True)
+    fig_iso(asm, "iso_exploded.png", inner + ["cover"] + ART,
             explode={"slider": (0, 0, 15), "top_rail": (0, 0, 72), "servo": (0, 0, 35), "pinion": (0, 0, 60),
-                     "horn": (0, 0, 52), "xiao": (0, 0, 20), "cap": (0, 0, 22),
-                     "cover": (0, 0, 95)})
+                     "horn": (0, 0, 52), "xiao": (0, 0, 20),
+                     "cover": (0, 0, 95), **{k: (0, 0, 95) for k in ART}})
     print("  images -> out/img/")

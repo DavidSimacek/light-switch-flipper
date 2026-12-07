@@ -12,7 +12,7 @@ be used by hand.
   switch and carries the actuator on the right toggle.
 - An **SG90** servo turns a pinion that drives a rack slider. Pegs on the
   slider push the toggle up or down.
-- A **Seeed XIAO nRF52840** generates the servo signal. For now it is
+- A **Seeed XIAO nRF52840** (Nordic nRF52840) generates the servo signal. For now it is
   controlled over USB serial.
 - Power comes from an **HLK-PM01** (100–240 VAC → 5 V) inside the electrical
   box. Only 5 V and GND go into the printed box, so the printed part carries no
