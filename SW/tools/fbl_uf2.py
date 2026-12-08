@@ -13,10 +13,17 @@ The XIAO's UF2 bootloader writes a file's blocks and resets after each copy,
 so the full install has to be one file: MCUboot alone would start with no
 app to boot.
 
-Both files also blank the last sector of slot 0 and slot 1, where MCUboot
-keeps its swap state (trailer). A USB copy only writes the image, so an old
-trailer could otherwise survive it and make MCUboot swap or revert. Without
-a trailer MCUboot boots slot 0 as confirmed.
+Both files also blank the last sector of slot 0, where MCUboot keeps the
+image's swap state (trailer). A USB copy only writes the image, so an old
+trailer could otherwise survive it and make MCUboot revert. Without a
+trailer MCUboot boots slot 0 as confirmed.
+
+Slot 1's trailer (0xEB000) is left alone: the XIAO's UF2 bootloader keeps
+0xEA000-0xEC000 for itself, drops blocks there, and then never sees the
+file as complete, so it doesn't reset into the new firmware (seen on the
+board). A stale slot 1 trailer is harmless: once an image is confirmed,
+src/fbl.c erases slot 1, and a pending update left there is a signed,
+newer image that MCUboot tests like any other.
 """
 
 import argparse
@@ -43,7 +50,7 @@ def slot(dts_text, label):
 
 
 def blank_trailers(ih, dts_text):
-    for label in ("slot0_partition", "slot1_partition"):
+    for label in ("slot0_partition",):
         addr, size = slot(dts_text, label)
         last = addr + size - SECTOR
         # The image must end before the trailer sector (MCUboot needs it).

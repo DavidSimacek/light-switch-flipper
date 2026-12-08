@@ -1,8 +1,8 @@
 # Firmware update over Bluetooth (FBL / BLE DFU)
 
-Status: **built, not yet tested on hardware.** The firmware builds with MCUboot and
-MCUmgr/SMP, the images are signed with our own key, and older versions are refused. Still
-open: the first boot on the board and an end-to-end update (see [Open points](#open-points)).
+Status: **working on the board** (2026-12-07). USB install, first boot through MCUboot, a
+BLE update with test boot and self-confirm, and the downgrade refusal are tested. Still open:
+rollback of a bad image (see [Open points](#open-points)).
 
 The device sits sealed behind the cover with no USB access, so new firmware has to arrive
 over the air. Zephyr's standard stack does this: **MCUboot** (bootloader) and **MCUmgr/SMP
@@ -192,10 +192,16 @@ nothing to boot.
 **Updates over USB:** copy `build/lsf-update.uf2` instead (keeps MCUboot), or
 `lsf-full.uf2` (rewrites both).
 
-Both UF2 files also blank the last 4 kB of slot 0 and slot 1. That's where MCUboot keeps
-its swap state (the trailer). A USB copy only writes the image, so an old trailer could
-otherwise survive and make MCUboot swap or revert unexpectedly. With no trailer, MCUboot
-boots slot 0 as an already confirmed image.
+Both UF2 files also blank the last 4 kB of slot 0. That's where MCUboot keeps the
+image's swap state (the trailer). A USB copy only writes the image, so an old trailer could
+otherwise survive and make MCUboot revert unexpectedly. With no trailer, MCUboot boots
+slot 0 as an already confirmed image.
+
+Slot 1's trailer is **not** blanked: the UF2 bootloader keeps `0xEA000`-`0xEC000` to itself
+and drops UF2 blocks there. It then never counts the file as complete and doesn't reset
+into the new firmware (seen on the board: press reset once and it boots). A stale slot 1
+trailer does no harm: `src/fbl.c` erases slot 1 once an image is confirmed, and an update
+left pending there is a signed, newer image that MCUboot tests as usual.
 
 ## Files
 
@@ -215,16 +221,18 @@ Costs: MCUboot ~29 kB of its 48 kB. The update service adds ~12 kB to the app an
 
 ## Open points
 
-1. **First boot on the board.** Not tested yet: that the UF2 bootloader starts MCUboot
-   at `0x27000` and MCUboot starts the app. Install `lsf-full.uf2` with the cover off and
-   check that the serial port and BLE come up. If it fails, USB still works, so copy the old
-   firmware back.
-   Also check that the UF2 bootloader accepts the blank trailer blocks at `0x8E000` and
-   `0xEB000`. They lie inside its application area, but this hasn't been tried.
-2. **BLE update end-to-end.** Bond the phone, upload a build with a higher `VERSION`,
-   watch for `fbl: new firmware confirmed` and then `fbl: old image ... erased from slot 1`
-   on the serial port.
+1. **First boot on the board.** Done 2026-12-07: the UF2 bootloader starts MCUboot at
+   `0x27000`, MCUboot starts the signed app, and the serial port comes up. The blank
+   trailer blocks at `0xEB000` were dropped by the UF2 bootloader (see Installing), so
+   only slot 0's trailer is blanked now. BLE advertising comes up.
+2. **BLE update end-to-end.** Done 2026-12-07 from a Linux PC: passkey bond with
+   `bluetoothctl`, then `smpmgr --ble <addr> upgrade zephyr.signed.bin` (1.1.0 -> 1.1.1,
+   202 kB in ~16 s). After the reset the app was back in ~15 s; `image state-read` then
+   showed 1.1.1 confirmed and active in slot 0 and slot 1 empty (old image erased).
 3. **Rollback.** An image that fails at boot must come back as the old version.
-4. **Downgrade.** Upload the same or a lower version: it must be refused
-   (`fbl: refused upload` on the serial port, an error in the app).
+4. **Downgrade.** Done 2026-12-07: uploading the running version is refused
+   (`fbl: refused upload 1.1.0, running 1.1.0`, error group 1 rc 27). Zephyr appends
+   `off: 0` to that error reply, and smpmgr 0.20 can't parse it (shows a validation
+   error instead of the reason). Check how nRF Connect Device Manager shows it.
+6. **Unbonded access.** Check that a client without the bond can't use the SMP service.
 5. **Watchdog** (optional): would also revert an image that hangs instead of crashing.
