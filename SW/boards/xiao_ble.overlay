@@ -3,6 +3,15 @@
  * PWM0 is left to the board (it is mapped to the pwm-led0 alias).
  */
 
+/* MCUboot flash layout: the app runs from slot 0. */
+#include "xiao_ble_fbl_partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &slot0_partition;
+	};
+};
+
 &pinctrl {
 	pwm1_default: pwm1_default {
 		group1 {

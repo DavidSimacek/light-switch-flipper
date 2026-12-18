@@ -12,3 +12,6 @@ __pycache__/
 
 # FreeCAD backups
 *.FCBak
+
+# Firmware signing keys (docs/fbl-over-ble.md): never commit, back up elsewhere
+/keys/

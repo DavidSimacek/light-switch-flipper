@@ -29,6 +29,12 @@ Service `9e1f0001-6c73-4a66-8a2b-5d3c4f7e1a00`, also in the advertisement. The d
 | Control | `9e1f0003-…` | write (with response) | request frame |
 | Response | `9e1f0004-…` | notify | response frames and STATE events |
 
+A second service, MCUmgr **SMP** (`8d53dc1d-1db7-4cd3-868b-8a527460aa84`), handles firmware
+updates; see [`fbl-over-ble.md`](fbl-over-ble.md). It is not part of this protocol and
+needs no HMAC key. Instead it only works on a link encrypted with the LESC passkey bond, so
+only a bonded phone or PC can use it. The bond is OS-wide, so nRF Connect Device Manager on
+the same phone uses it too. A bonded link is never dropped by the auth timeout.
+
 Connection procedure:
 1. Request an ATT MTU of at least 100. Frames go up to 96 bytes and are never fragmented.
 2. Subscribe to Response.

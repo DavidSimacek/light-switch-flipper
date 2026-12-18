@@ -14,4 +14,9 @@ target_sources(app PRIVATE
 	src/scheduler.c
 	src/proto.c
 	src/ble.c
+	src/fbl.c
 )
+
+# src/fbl.c uses the MCUmgr image API, whose header needs MCUboot's
+# bootutil headers (image version and header layout).
+target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
