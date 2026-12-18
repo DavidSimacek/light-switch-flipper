@@ -4,6 +4,9 @@ This is the spec the Android app and the Home Assistant (HACS) integration are b
 
 ## Security model
 
+> **Development build:** while `CONFIG_LSF_BLE_OPEN_PAIRING=y` (see `prj.conf`), the device skips the passkey and the 3-minute window. Anyone can pair at any time with LESC "Just Works", and the bonded link (slot `0xFF`) and MCUmgr only need an encrypted bond. The frame HMACs work as described below. Turn this off before installing the device for real.
+
+
 | Layer | Who | How |
 |---|---|---|
 | Link | the phone | LE Secure Connections pairing with passkey entry (MITM protection). Pairing is accepted only during the **first 3 minutes after power-on** (flip the breaker), and only if a passkey has been provisioned over USB. The device is DisplayOnly, so the phone asks for the 6-digit passkey printed on the sticker. Up to 4 bonds. |

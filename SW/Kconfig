@@ -1,0 +1,15 @@
+mainmenu "Light switch flipper"
+
+config LSF_BLE_OPEN_PAIRING
+	bool "Open BLE pairing (development only, insecure)"
+	help
+	  Accept LE Secure Connections "Just Works" pairing from anyone at any
+	  time: no passkey, no 3-minute window after power-on. The bonded link
+	  (protocol slot 0xFF, ADD_KEY) and MCUmgr then only need an encrypted
+	  bond, not an authenticated one. Frame HMACs are unchanged.
+
+	  Needs BT_SMP_SC_ONLY off (it forces authenticated pairing) and the
+	  MCUmgr permission lowered to MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT;
+	  see the block in prj.conf. Turn off for a real installation.
+
+source "Kconfig.zephyr"

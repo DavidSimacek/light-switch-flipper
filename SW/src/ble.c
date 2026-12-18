@@ -21,6 +21,19 @@
 #define PAIRING_TIMEOUT K_SECONDS(60) /* time to type the passkey on the phone */
 #define BACKOFF_MAX_S 64
 
+/* Security a link needs for the bonded-link ops (slot 0xFF). Secure build:
+ * LESC with passkey (L4). Open pairing (development): any encrypted bond. */
+#if defined(CONFIG_LSF_BLE_OPEN_PAIRING)
+#define LINK_SEC BT_SECURITY_L2
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_SMP_SC_ONLY),
+	     "LSF_BLE_OPEN_PAIRING needs BT_SMP_SC_ONLY off (it forces passkey pairing)");
+#else
+#define LINK_SEC BT_SECURITY_L4
+BUILD_ASSERT(IS_ENABLED(CONFIG_BT_SMP_SC_ONLY), "secure build needs BT_SMP_SC_ONLY");
+BUILD_ASSERT(IS_ENABLED(CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN),
+	     "secure build needs MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN");
+#endif
+
 /* 9e1f000x-6c73-4a66-8a2b-5d3c4f7e1a00 ("lsf") */
 #define LSF_UUID(x) BT_UUID_128_ENCODE(0x9e1f0000 + (x), 0x6c73, 0x4a66, 0x8a2b, 0x5d3c4f7e1a00)
 
@@ -61,6 +74,9 @@ static struct conn_ctx *ctx_find(struct bt_conn *conn)
 
 bool ble_pairing_open(void)
 {
+	if (IS_ENABLED(CONFIG_LSF_BLE_OPEN_PAIRING)) {
+		return true;
+	}
 	return k_uptime_get() < boot_ms_pairing_end && config_get_passkey() != PASSKEY_UNSET;
 }
 
@@ -204,7 +220,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	const bt_addr_le_t *dst = bt_conn_get_dst(conn);
 
 	if (bt_le_bond_exists(BT_ID_DEFAULT, dst)) {
-		(void)bt_conn_set_security(conn, BT_SECURITY_L4);
+		(void)bt_conn_set_security(conn, LINK_SEC);
 	}
 
 	/* Keep advertising so a second controller can connect. */
@@ -238,7 +254,7 @@ static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_
 	k_mutex_lock(&ctx_lock, K_FOREVER);
 	struct conn_ctx *ctx = ctx_find(conn);
 
-	if (ctx && !err && level >= BT_SECURITY_L4) {
+	if (ctx && !err && level >= LINK_SEC) {
 		ctx->session.bonded_mitm = true;
 		k_work_cancel_delayable(&ctx->timeout);
 	}
@@ -275,14 +291,14 @@ static enum bt_security_err pairing_accept(struct bt_conn *conn,
 	return BT_SECURITY_ERR_SUCCESS;
 }
 
-static uint32_t app_passkey(struct bt_conn *conn)
+static __maybe_unused uint32_t app_passkey(struct bt_conn *conn)
 {
 	ARG_UNUSED(conn);
 	/* pairing_accept already refused when no passkey is set. */
 	return config_get_passkey();
 }
 
-static void passkey_display(struct bt_conn *conn, unsigned int passkey)
+static __maybe_unused void passkey_display(struct bt_conn *conn, unsigned int passkey)
 {
 	ARG_UNUSED(conn);
 	ARG_UNUSED(passkey);
@@ -307,7 +323,7 @@ static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 static void pairing_complete(struct bt_conn *conn, bool bonded)
 {
 	printk("ble: paired (bonded %d)\n", bonded);
-	if (bt_conn_get_security(conn) < BT_SECURITY_L4) {
+	if (bt_conn_get_security(conn) < LINK_SEC) {
 		/* SC-only should make this impossible; never keep a weak bond. */
 		bt_unpair(BT_ID_DEFAULT, bt_conn_get_dst(conn));
 		bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
@@ -316,8 +332,11 @@ static void pairing_complete(struct bt_conn *conn, bool bonded)
 
 static struct bt_conn_auth_cb auth_cb = {
 	.pairing_accept = pairing_accept,
+#if !defined(CONFIG_LSF_BLE_OPEN_PAIRING)
+	/* Open pairing leaves these out: no IO capability means Just Works. */
 	.app_passkey = app_passkey,
 	.passkey_display = passkey_display,
+#endif
 	.cancel = auth_cancel,
 };
 
@@ -479,7 +498,11 @@ int ble_init(void)
 	boot_ms_pairing_end = k_uptime_get() + PAIRING_WINDOW_MS;
 	motion_set_listener(ble_notify_state);
 	adv_schedule();
-	printk("ble: %s advertising, pairing %s\n", name,
-	       ble_pairing_open() ? "open for 3 min" : "closed (no passkey)");
+	if (IS_ENABLED(CONFIG_LSF_BLE_OPEN_PAIRING)) {
+		printk("ble: %s advertising, OPEN PAIRING (no passkey, dev build)\n", name);
+	} else {
+		printk("ble: %s advertising, pairing %s\n", name,
+		       ble_pairing_open() ? "open for 3 min" : "closed (no passkey)");
+	}
 	return 0;
 }
