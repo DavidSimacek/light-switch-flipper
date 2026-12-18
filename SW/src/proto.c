@@ -352,6 +352,26 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 		}
 		return status_from_err(err);
 
+	case OP_SET_PASSKEY:
+		/* Only for a peer that paired with the current passkey, on the
+		 * link itself: a controller key isn't enough, and neither is the
+		 * Just Works bond of an open-pairing build. No way to clear it
+		 * here, that would lock out every new phone. */
+		if (IS_ENABLED(CONFIG_LSF_BLE_OPEN_PAIRING) || !s->bonded_mitm || s->slot >= 0) {
+			return ST_NEED_BOND;
+		}
+		if (n != 4) {
+			return ST_BAD_FRAME;
+		}
+		if (sys_get_le32(p) > 999999) {
+			return ST_INVALID;
+		}
+		err = config_set_passkey(sys_get_le32(p));
+		if (err == 0) {
+			evlog_security(src, EV_SEC_PASSKEY_SET, 0);
+		}
+		return status_from_err(err);
+
 	case OP_FACTORY_RESET:
 		evlog_security(src, EV_SEC_RESET, 0);
 		*reset = true;
@@ -388,7 +408,7 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 static bool link_op_allowed(uint8_t op)
 {
 	return op == OP_GET_STATE || op == OP_LIST_KEYS || op == OP_ADD_KEY ||
-	       op == OP_REMOVE_KEY || op == OP_GET_LOG;
+	       op == OP_REMOVE_KEY || op == OP_GET_LOG || op == OP_SET_PASSKEY;
 }
 
 enum proto_result proto_handle(struct proto_session *s, const uint8_t *req, size_t req_len,

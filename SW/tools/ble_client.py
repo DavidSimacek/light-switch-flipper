@@ -6,6 +6,7 @@ follow the same steps. Needs `pip install bleak`.
   python ble_client.py scan
   python ble_client.py pair    LSF-1A2B             # in the 3 min window; OS asks for passkey
   python ble_client.py addkey  LSF-1A2B --slot 0    # on the bonded link, prints the key
+  python ble_client.py passkey LSF-1A2B             # on the bonded link, asks for a new passkey
   python ble_client.py state   LSF-1A2B --key <hex>
   python ble_client.py on|off|idle|release LSF-1A2B --key <hex>
   python ble_client.py jog     LSF-1A2B 1500 --key <hex>   # raw pulse in us, held for 3 s at most
@@ -20,6 +21,7 @@ The key can also come from the LSF_KEY environment variable.
 
 import argparse
 import asyncio
+import getpass
 import hashlib
 import hmac
 import os
@@ -39,7 +41,7 @@ VER = 1
 SLOT_LINK = 0xFF
 OP = dict(GET_STATE=1, ACTION=2, JOG=3, SET_TIME=4, GET_MOTION=5, SET_MOTION=6,
           GET_SCHED=7, SET_SCHED=8, LIST_KEYS=9, ADD_KEY=10, REMOVE_KEY=11,
-          FACTORY_RESET=12, GET_LOG=13)
+          FACTORY_RESET=12, GET_LOG=13, SET_PASSKEY=14)
 ACTIONS = dict(on=1, off=2, idle=3, release=4)
 STATUS = {0: "ok", 1: "bad frame", 3: "busy", 4: "invalid", 5: "not calibrated",
           6: "needs bonded link", 7: "no key", 8: "unknown op", 9: "storage"}
@@ -207,6 +209,17 @@ async def find(name: str):
     return dev
 
 
+def ask_passkey() -> int:
+    new = getpass.getpass("New passkey, 6 digits (not shown): ")
+    if len(new) != 6 or not (new.isascii() and new.isdigit()):
+        sys.exit("needs exactly 6 digits, nothing changed")
+    if new in ("123456", "482913") or len(set(new)) == 1:
+        sys.exit("too easy to guess (or printed in the docs), nothing changed")
+    if getpass.getpass("Again: ") != new:
+        sys.exit("the two don't match, nothing changed")
+    return int(new)
+
+
 async def run(a):
     if a.cmd == "scan":
         for d, adv in (await BleakScanner.discover(timeout=8, return_adv=True)).values():
@@ -214,7 +227,9 @@ async def run(a):
                 print(d.address, d.name, adv.rssi)
         return
 
-    key = bytes.fromhex(a.key) if a.key else None
+    link_only = a.cmd in ("addkey", "passkey")
+    key = bytes.fromhex(a.key) if a.key and not link_only else None
+    passkey = ask_passkey() if a.cmd == "passkey" else None  # before connecting: 10 s limit
     async with BleakClient(await find(a.name)) as client:
         if a.cmd == "pair":
             # Windows/BlueZ show the passkey prompt; type the sticker's 6 digits.
@@ -222,13 +237,18 @@ async def run(a):
             print("paired; now run addkey within this window or later")
             return
 
-        s = Session(client, key, a.slot if a.cmd != "addkey" else SLOT_LINK)
+        s = Session(client, key, a.slot)
+        if link_only:
+            await asyncio.sleep(2.5)  # the device encrypts the link for a bonded peer
         await s.start()
         if key:
             await s.sync_time(a.tz)
 
         if a.cmd == "addkey":
             print("key for slot", a.slot, ":", (await s.request("ADD_KEY", bytes([a.slot]))).hex())
+        elif a.cmd == "passkey":
+            await s.request("SET_PASSKEY", struct.pack("<I", passkey))
+            print("passkey changed; write it down, the device never shows it")
         elif a.cmd == "state":
             print_state(await s.request("GET_STATE"))
         elif a.cmd in ACTIONS:
@@ -277,7 +297,7 @@ async def run(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", choices=["scan", "pair", "addkey", "state", "motion", "sched", "reset",
+    p.add_argument("cmd", choices=["scan", "pair", "addkey", "passkey", "state", "motion", "sched", "reset",
                                    "jog", "log", *ACTIONS])
     p.add_argument("name", nargs="?")
     p.add_argument("pulse", nargs="?", type=int, help="jog: pulse width in us (600..2400)")
@@ -292,7 +312,7 @@ def main():
         p.error("device name required")
     if a.cmd == "jog" and a.pulse is None:
         p.error("jog needs a pulse width in us, e.g. 1500")
-    if a.cmd not in ("scan", "pair", "addkey") and not a.key:
+    if a.cmd not in ("scan", "pair", "addkey", "passkey") and not a.key:
         p.error("--key (or LSF_KEY) required")
     asyncio.run(run(a))
 

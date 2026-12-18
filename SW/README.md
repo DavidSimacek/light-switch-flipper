@@ -247,7 +247,7 @@ still, it is pushing against something: back off or send `limp`.
 
 The device advertises as `LSF-xxxx`. It is controlled by the Android app and by Home Assistant through a custom integration. The protocol and the security model are in [`docs/ble-protocol.md`](docs/ble-protocol.md). In short:
 
-- **Pairing** works only in the first **3 minutes after power-on** (flip the breaker), and only once a passkey has been set over USB. The phone asks for that passkey.
+- **Pairing** works only in the first **3 minutes after power-on** (flip the breaker), and only once a passkey has been set over USB. The phone asks for that passkey. A PC that is already paired can change it without USB: `python tools/ble_client.py passkey LSF-1A2B`.
 - Every command must carry an HMAC made with a per-controller key. The device generates the key and hands it to the bonded phone. Home Assistant gets its own key, pasted from the app.
 - A connection without a valid key gets nothing and is dropped. Advertising backs off after each failure.
 - **Time:** every controller syncs the clock and TZ when it connects. The schedule runs on the device's own clock and pauses after a power cut until the next sync.

@@ -17,6 +17,10 @@
 #include "motion.h"
 #include "proto.h"
 
+#if !defined(CONFIG_LSF_BLE_OPEN_PAIRING)
+#include "keys.h" /* Zephyr host-internal: no public API tells how a bond was made */
+#endif
+
 #define PAIRING_WINDOW_MS (3 * 60 * 1000)
 #define AUTH_TIMEOUT K_SECONDS(10)
 #define PAIRING_TIMEOUT K_SECONDS(60) /* time to type the passkey on the phone */
@@ -475,6 +479,42 @@ void ble_notify_state(void)
 	k_work_submit(&notify_work);
 }
 
+/* ---- bonds from an open-pairing build ------------------------------------ */
+
+#if !defined(CONFIG_LSF_BLE_OPEN_PAIRING)
+struct weak_bonds {
+	bt_addr_le_t addr[CONFIG_BT_MAX_PAIRED];
+	size_t n;
+};
+
+static void find_weak_bond(const struct bt_bond_info *info, void *user_data)
+{
+	struct weak_bonds *w = user_data;
+	const struct bt_keys *keys = bt_keys_find_addr(BT_ID_DEFAULT, &info->addr);
+
+	if (keys && (keys->flags & (BT_KEYS_AUTHENTICATED | BT_KEYS_SC)) !=
+			    (BT_KEYS_AUTHENTICATED | BT_KEYS_SC) &&
+	    w->n < ARRAY_SIZE(w->addr)) {
+		bt_addr_le_copy(&w->addr[w->n++], &info->addr);
+	}
+}
+
+/* Bonds made without a passkey are useless here, and harmful: connected()
+ * would ask such a peer for L4, and the refused re-pairing drops its link.
+ * Its controller key (HMAC) keeps working without a bond. */
+static void drop_weak_bonds(void)
+{
+	struct weak_bonds w = {0};
+
+	bt_foreach_bond(BT_ID_DEFAULT, find_weak_bond, &w);
+	for (size_t i = 0; i < w.n; i++) {
+		int err = bt_unpair(BT_ID_DEFAULT, &w.addr[i]);
+
+		printk("ble: removed a bond made without passkey (%d)\n", err);
+	}
+}
+#endif
+
 /* ---- reset & init -------------------------------------------------------- */
 
 static void disconnect_one(struct bt_conn *conn, void *data)
@@ -522,6 +562,10 @@ int ble_init(void)
 	if (err) {
 		return err;
 	}
+
+#if !defined(CONFIG_LSF_BLE_OPEN_PAIRING)
+	drop_weak_bonds();
+#endif
 
 	/* "LSF-xxxx" from the static identity address, stable across boots. */
 	bt_id_get(&addr, &count);

@@ -4,7 +4,7 @@ This is the spec the Android app and the Home Assistant (HACS) integration are b
 
 ## Security model
 
-> **Development build:** while `CONFIG_LSF_BLE_OPEN_PAIRING=y` (see `prj.conf`), the device skips the passkey and the 3-minute window. Anyone can pair at any time with LESC "Just Works", and the bonded link (slot `0xFF`) and MCUmgr only need an encrypted bond. The frame HMACs work as described below. Turn this off before installing the device for real.
+> **Development build:** with `CONFIG_LSF_BLE_OPEN_PAIRING=y` (off by default, see `prj.conf`), the device skips the passkey and the 3-minute window, and anyone can pair. The frame HMACs work as described below. Never install such a build for real. The normal build removes bonds made without a passkey at boot; controller keys stay valid.
 
 
 | Layer | Who | How |
@@ -59,7 +59,7 @@ mac     = HMAC-SHA256(key[slot], nonce ‖ all bytes before mac)[0:8]
 - `counter` starts above 0 and must strictly increase within a connection. A replay or reorder drops the connection.
 - All frames in one connection must use the same `slot`.
 - The response echoes the counter. Responses and events are MACed with the same key, so the client must verify them too.
-- **Slot `0xFF`** (bonded link): the MAC is ignored, and is all zeros in replies. It only works on a link encrypted with an LESC+MITM bond, and only for `GET_STATE`, `LIST_KEYS`, `ADD_KEY`, `REMOVE_KEY` and `GET_LOG`.
+- **Slot `0xFF`** (bonded link): the MAC is ignored, and is all zeros in replies. It only works on a link encrypted with an LESC+MITM bond, and only for `GET_STATE`, `LIST_KEYS`, `ADD_KEY`, `REMOVE_KEY`, `GET_LOG` and `SET_PASSKEY`.
 
 ### Opcodes
 
@@ -78,6 +78,7 @@ mac     = HMAC-SHA256(key[slot], nonce ‖ all bytes before mac)[0:8]
 | 0x0B | REMOVE_KEY | u8 slot. Bonded link only. | – |
 | 0x0C | FACTORY_RESET | – | –, then the device clears bonds, keys, schedule and TZ, and disconnects. Motion calibration and passkey are kept. |
 | 0x0D | GET_LOG | u32 first event number | u32 resume ‖ u8 count ‖ count × LOG RECORD (at most 3). Also on the bonded link. |
+| 0x0E | SET_PASSKEY | u32 passkey (0..999999). Bonded link only (slot `0xFF`). Existing bonds stay valid. | – |
 
 **STATE** (18 bytes):
 
