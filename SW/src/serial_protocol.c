@@ -428,7 +428,7 @@ static void cmd_unpair(void)
 
 static const char *const ev_names[] = {
 	"?", "boot", "time_sync", "switch", "servo_release", "fw", "config", "security",
-	"sched_skipped", "log_dropped"};
+	"sched_skipped", "log_dropped", "crash"};
 
 static void print_src(uint8_t src)
 {
@@ -513,6 +513,10 @@ static void print_event(const struct evlog_rec *r, const struct tz_info *tz)
 		break;
 	case EV_LOG_DROPPED:
 		printk(" count %u", sys_get_le16(d));
+		break;
+	case EV_CRASH:
+		printk(" reason %u pc 0x%08x thread %c%c", d[0], sys_get_le32(d + 1),
+		       d[5] ? d[5] : '?', d[6] ? d[6] : '?');
 		break;
 	default:
 		break;

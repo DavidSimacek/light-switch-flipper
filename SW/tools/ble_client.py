@@ -95,7 +95,8 @@ class Session:
 
 
 EV_NAMES = {1: "boot", 2: "time_sync", 3: "switch", 4: "servo_release", 5: "fw", 6: "config",
-            7: "security", 8: "sched_skipped", 9: "log_dropped"}
+            7: "security", 8: "sched_skipped", 9: "log_dropped",
+            10: "crash"}
 ACTION_NAMES = {1: "on", 2: "off", 3: "idle", 4: "release"}
 SW_RESULTS = {0: "done", 1: "busy", 2: "not calibrated", 3: "invalid"}
 FW_KINDS = {1: "upload refused", 2: "upload complete, test boot next", 3: "test boot",
@@ -166,6 +167,9 @@ def describe(typ: int, flags: int, d: bytes) -> str:
         return f"{n} entries not run (clock unset), last: entry {d[2]} {ACTION_NAMES.get(d[3], d[3])}"
     if typ == 9:
         return f"{struct.unpack_from('<H', d)[0]} events lost"
+    if typ == 10:
+        name = bytes(c for c in d[5:7] if c).decode(errors="replace") or "?"
+        return f"reason {d[0]} pc 0x{struct.unpack_from('<I', d, 1)[0]:08x} thread {name}.."
     return d.hex()
 
 

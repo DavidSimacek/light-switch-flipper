@@ -267,9 +267,12 @@ python tools/ble_client.py log    LSF-1A2B --key <32 hex> [--from 120]   # event
 
 The firmware logs every boot (with reset reason and version), time sync
 correction, switch movement, servo watchdog release, firmware update step,
-configuration change and security event to the 2 MB QSPI flash (1 MB ring,
+configuration change, security event and crash to the 2 MB QSPI flash (1 MB ring,
 about 32 000 events). Read it with `log` over serial or `ble_client.py log`
 over BLE. Format and event list: [`docs/ble-protocol.md`](docs/ble-protocol.md#event-log).
+
+After a fatal error the firmware reboots instead of halting (`src/crash.c`),
+and the next boot logs a `crash` event with the reason, PC and thread.
 
 ### Unit tests
 

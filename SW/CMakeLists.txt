@@ -17,6 +17,7 @@ target_sources(app PRIVATE
 	src/fbl.c
 	src/evlog.c
 	src/evlog_store.c
+	src/crash.c
 )
 
 # src/fbl.c uses the MCUmgr image API, whose header needs MCUboot's

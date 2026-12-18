@@ -32,6 +32,8 @@ enum evlog_type {
 	EV_SCHED_SKIPPED = 8, /* u16 count | last entry | its action: due between boot and the
 			       * first sync, so not run */
 	EV_LOG_DROPPED = 9,   /* u16 events lost because the queue was full */
+	EV_CRASH = 10,        /* fatal error before this boot: reason (K_ERR_*) | u32 pc |
+			       * first 2 chars of the thread name */
 };
 
 #define EV_F_UPTIME BIT(0) /* time is seconds since boot, the clock wasn't synced */

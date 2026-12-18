@@ -148,6 +148,7 @@ Before the first sync after a power-up, the clock is unknown. Events from that p
 | 7 | security | kind ‖ … Kinds: 1 bonded (6-byte peer address, little-endian), 2 rejected (u16 rejected frames and pairings since the last entry; at most one entry per hour), 3 key added (slot), 4 key removed (slot), 5 factory reset, 6 passkey set, 7 passkey cleared. |
 | 8 | sched_skipped | u16 count ‖ last entry ‖ its action. Entries that fell due between boot and the first sync, and so didn't run. Logged at the first sync, looking back at most 7 days. The time the device was without power is unknown and isn't covered. |
 | 9 | log_dropped | u16 events lost because the write queue was full. |
+| 10 | crash | Fatal error before this boot, logged at the next boot (the device reboots instead of halting): reason (Zephyr `K_ERR_*`) ‖ u32 PC ‖ first 2 characters of the thread name. Best effort: kept in RAM over the reset. |
 
 ### Status codes
 
