@@ -28,6 +28,7 @@ be used by hand.
 |--------|----------|
 | [`MECH/`](MECH/) | Parametric FreeCAD (Python, headless) model, print-ready STL/3MF, STEP files and renders. `MECH/archive/` holds earlier design versions. |
 | [`SW/`](SW/) | Zephyr RTOS firmware for the XIAO nRF52840: servo control and calibration over USB serial, BLE control with a schedule (see `SW/docs/ble-protocol.md`), plus `tools/servo.py`. |
+| [`APP/`](APP/) | Android app (Kotlin, Jetpack Compose): pairing, ON/OFF, schedule, calibration and the event log over BLE. |
 
 ## Quick start
 
