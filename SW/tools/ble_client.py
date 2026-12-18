@@ -8,6 +8,7 @@ follow the same steps. Needs `pip install bleak`.
   python ble_client.py addkey  LSF-1A2B --slot 0    # on the bonded link, prints the key
   python ble_client.py state   LSF-1A2B --key <hex>
   python ble_client.py on|off|idle|release LSF-1A2B --key <hex>
+  python ble_client.py jog     LSF-1A2B 1500 --key <hex>   # raw pulse in us, held until release
   python ble_client.py motion  LSF-1A2B --key <hex> [--set on_us=1900 kick_on_us=150 ...]
   python ble_client.py sched   LSF-1A2B --key <hex> [--set 0 on 07:30 1111100 | --clear 0]
   python ble_client.py reset   LSF-1A2B --key <hex>
@@ -136,6 +137,9 @@ async def run(a):
             await asyncio.sleep(2)  # print the start/end STATE events
             while not s.queue.empty():
                 print_state(s.check(s.queue.get_nowait())[7:], prefix="event: ")
+        elif a.cmd == "jog":
+            await s.request("JOG", struct.pack("<H", a.pulse))
+            print_state(await s.request("GET_STATE"))
         elif a.cmd == "motion":
             m = dict(zip(MOTION_FIELDS, struct.unpack(MOTION_FMT, await s.request("GET_MOTION"))))
             if a.set:
@@ -165,8 +169,9 @@ async def run(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cmd", choices=["scan", "pair", "addkey", "state", "motion", "sched", "reset",
-                                   *ACTIONS])
+                                   "jog", *ACTIONS])
     p.add_argument("name", nargs="?")
+    p.add_argument("pulse", nargs="?", type=int, help="jog: pulse width in us (600..2400)")
     p.add_argument("--key", default=os.environ.get("LSF_KEY"), help="32 hex chars")
     p.add_argument("--slot", type=int, default=0)
     p.add_argument("--tz", default=DEFAULT_TZ, help="POSIX TZ sent with the time sync")
@@ -175,6 +180,8 @@ def main():
     a = p.parse_args()
     if a.cmd != "scan" and not a.name:
         p.error("device name required")
+    if a.cmd == "jog" and a.pulse is None:
+        p.error("jog needs a pulse width in us, e.g. 1500")
     if a.cmd not in ("scan", "pair", "addkey") and not a.key:
         p.error("--key (or LSF_KEY) required")
     asyncio.run(run(a))

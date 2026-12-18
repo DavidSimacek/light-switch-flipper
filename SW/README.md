@@ -256,6 +256,7 @@ python tools/ble_client.py scan
 python tools/ble_client.py pair   LSF-1A2B          # within 3 min of power-on
 python tools/ble_client.py addkey LSF-1A2B --slot 0 # prints the key
 python tools/ble_client.py on     LSF-1A2B --key <32 hex>
+python tools/ble_client.py jog    LSF-1A2B 1500 --key <32 hex>   # raw pulse (µs), held until release
 ```
 
 ### Unit tests
