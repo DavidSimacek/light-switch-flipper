@@ -9,11 +9,13 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/printk.h>
 
 #include "ble.h"
 #include "clock.h"
 #include "config.h"
+#include "evlog.h"
 #include "motion.h"
 #include "servo.h"
 #include "tz.h"
@@ -44,6 +46,7 @@
  *   sched <i> <on|off> <hh:mm> <days>    days: 7 chars Mon..Sun, e.g. 1111100
  *   sched <i> clear
  *   unpair                   forget every bonded phone and controller key
+ *   log [n]                  last n events (default 20)
  */
 
 #define LINE_MAX_LEN 80
@@ -151,7 +154,7 @@ static void move_to(long us)
 
 static void cmd_action(enum motion_action action)
 {
-	int err = motion_request(action);
+	int err = motion_request(action, EV_SRC_SERIAL);
 
 	if (err) {
 		reply_err(err);
@@ -274,6 +277,7 @@ static void cmd_set(char *field, char *value)
 	if (err) {
 		reply_err(err);
 	} else {
+		evlog_config_motion(EV_SRC_SERIAL, &c);
 		printk("ok\n");
 	}
 }
@@ -283,10 +287,14 @@ static void cmd_passkey(char *arg)
 	long v;
 	int err;
 
+	uint8_t kind;
+
 	if (arg != NULL && strcmp(arg, "clear") == 0) {
 		err = config_set_passkey(PASSKEY_UNSET);
+		kind = EV_SEC_PASSKEY_CLEARED;
 	} else if (arg != NULL && strlen(arg) == 6 && parse_long(arg, &v) && v >= 0) {
 		err = config_set_passkey((uint32_t)v);
+		kind = EV_SEC_PASSKEY_SET;
 	} else {
 		printk("err usage: passkey <6 digits> | passkey clear\n");
 		return;
@@ -294,6 +302,7 @@ static void cmd_passkey(char *arg)
 	if (err) {
 		reply_err(err);
 	} else {
+		evlog_security(EV_SRC_SERIAL, kind, 0);
 		printk("ok\n");
 	}
 }
@@ -312,7 +321,7 @@ static void cmd_time(char *arg)
 		printk("err bad time\n");
 		return;
 	}
-	clock_set(v);
+	clock_set(v, EV_SRC_SERIAL);
 	printk("ok\n");
 }
 
@@ -320,16 +329,21 @@ static void cmd_tz(char *arg)
 {
 	struct tz_info t;
 	const char *s = arg ? arg : "";
+	char old[TZ_MAX_LEN];
 
 	if (tz_parse(s, &t) != 0) {
 		printk("err bad POSIX TZ\n");
 		return;
 	}
+	config_get_tz(old);
 	int err = config_set_tz(s);
 
 	if (err) {
 		reply_err(err);
 	} else {
+		if (strcmp(old, s) != 0) {
+			evlog_config_tz(EV_SRC_SERIAL);
+		}
 		printk("ok\n");
 	}
 }
@@ -395,12 +409,14 @@ static void cmd_sched(char *idx_s, char *action, char *hm, char *days)
 	if (err) {
 		reply_err(err);
 	} else {
+		evlog_config_sched(EV_SRC_SERIAL, (unsigned int)idx, &e);
 		printk("ok\n");
 	}
 }
 
 static void cmd_unpair(void)
 {
+	evlog_security(EV_SRC_SERIAL, EV_SEC_RESET, 0);
 	int err = ble_reset_security();
 
 	if (err) {
@@ -408,6 +424,134 @@ static void cmd_unpair(void)
 	} else {
 		printk("ok\n");
 	}
+}
+
+static const char *const ev_names[] = {
+	"?", "boot", "time_sync", "switch", "servo_release", "fw", "config", "security",
+	"sched_skipped", "log_dropped"};
+
+static void print_src(uint8_t src)
+{
+	if (src == EV_SRC_SYS) {
+		printk("fw");
+	} else if (src == EV_SRC_SERIAL) {
+		printk("serial");
+	} else if (src == EV_SRC_BLE_LINK) {
+		printk("ble-link");
+	} else if ((src & 0xF0) == 0x10) {
+		printk("ble-key%u", src & 0x0F);
+	} else if (EV_SRC_IS_SCHED(src)) {
+		printk("sched%u", src & 0x0F);
+	} else {
+		printk("src%02x", src);
+	}
+}
+
+static void print_event(const struct evlog_rec *r, const struct tz_info *tz)
+{
+	const uint8_t *d = r->data;
+
+	printk("#%u b%u ", r->seq, r->boot);
+	if (r->flags & EV_F_UPTIME) {
+		printk("+%us ", r->time);
+	} else {
+		struct civil_time lt;
+
+		tz_localtime(tz, r->time, &lt);
+		printk("%04d-%02u-%02u %02u:%02u:%02u ", lt.year, lt.month, lt.day, lt.hour,
+		       lt.minute, lt.second);
+	}
+	printk("%s ", r->type < ARRAY_SIZE(ev_names) ? ev_names[r->type] : "?");
+	print_src(r->src);
+
+	switch (r->type) {
+	case EV_BOOT:
+		printk(" cause 0x%x%s v%u.%u.%u%s", sys_get_le32(d),
+		       sys_get_le32(d) == 0 ? " (power-on)" : "", d[4], d[5], d[6],
+		       (r->flags & EV_F_X) ? " test" : "");
+		break;
+	case EV_TIME_SYNC:
+		if (r->flags & EV_F_X) {
+			printk(" first, at uptime %us", sys_get_le32(d));
+		} else {
+			printk(" delta %ds", (int32_t)sys_get_le32(d));
+		}
+		break;
+	case EV_SWITCH:
+		printk(" action %u result %u state %u", d[0], d[1], d[2]);
+		break;
+	case EV_SERVO_RELEASE:
+		printk(" %u us", sys_get_le16(d));
+		break;
+	case EV_FW:
+		printk(" kind %u v%u.%u.%u", d[0], d[1], d[2], d[3]);
+		break;
+	case EV_CONFIG:
+		printk(" kind %u", d[0]);
+		if (d[0] == EV_CFG_MOTION) {
+			printk(" on %u off %u idle %u", sys_get_le16(d + 1), sys_get_le16(d + 3),
+			       sys_get_le16(d + 5));
+		} else if (d[0] == EV_CFG_SCHED) {
+			printk(" entry %u en %u days 0x%02x %02u:%02u action %u", d[1], d[2], d[3],
+			       d[4], d[5], d[6]);
+		} else if (d[0] == EV_CFG_TZ) {
+			printk(" std %d min dst %u", (int16_t)sys_get_le16(d + 1), d[3]);
+		}
+		break;
+	case EV_SECURITY:
+		printk(" kind %u", d[0]);
+		if (d[0] == EV_SEC_BONDED) {
+			printk(" %02X:%02X:%02X:%02X:%02X:%02X", d[6], d[5], d[4], d[3], d[2], d[1]);
+		} else if (d[0] == EV_SEC_REJECTED) {
+			printk(" count %u", sys_get_le16(d + 1));
+		} else if (d[0] == EV_SEC_KEY_ADDED || d[0] == EV_SEC_KEY_REMOVED) {
+			printk(" slot %u", d[1]);
+		}
+		break;
+	case EV_SCHED_SKIPPED:
+		printk(" count %u last entry %u action %u", sys_get_le16(d), d[2], d[3]);
+		break;
+	case EV_LOG_DROPPED:
+		printk(" count %u", sys_get_le16(d));
+		break;
+	default:
+		break;
+	}
+	printk("\n");
+}
+
+static void cmd_log(char *arg)
+{
+	long n = 20;
+	struct evlog_rec recs[4];
+	struct tz_info tz;
+
+	if (arg != NULL && (!parse_long(arg, &n) || n <= 0)) {
+		printk("err usage: log [count]\n");
+		return;
+	}
+	clock_get_tz(&tz);
+
+	uint32_t next = evlog_next_seq();
+	uint32_t from = (uint32_t)n < next ? next - (uint32_t)n : 0;
+
+	while (from < next) {
+		uint32_t resume;
+		int cnt = evlog_read(from, recs, ARRAY_SIZE(recs), &resume);
+
+		if (cnt < 0) {
+			reply_err(cnt);
+			return;
+		}
+		for (int i = 0; i < cnt; i++) {
+			print_event(&recs[i], &tz);
+		}
+		if (resume <= from) {
+			break;
+		}
+		from = resume;
+	}
+	printk("ok\n");
 }
 
 static void cmd_help(void)
@@ -418,6 +562,7 @@ static void cmd_help(void)
 	printk("config:    show, set <field> <n|.>, set end <mode>, passkey <6 digits>,\n");
 	printk("           time <unix>, tz <POSIX TZ>, sched [<i> <on|off|clear> <hh:mm> "
 	       "<days>], unpair\n");
+	printk("log:       log [count]\n");
 	printk("ok\n");
 }
 
@@ -464,6 +609,8 @@ static void handle_line(char *text)
 		cmd_sched(argv[1], argv[2], argv[3], argv[4]);
 	} else if (strcmp(cmd, "unpair") == 0) {
 		cmd_unpair();
+	} else if (strcmp(cmd, "log") == 0) {
+		cmd_log(argv[1]);
 	} else if (strcmp(cmd, "help") == 0) {
 		cmd_help();
 	} else if (cmd[0] == '+' || cmd[0] == '-') {

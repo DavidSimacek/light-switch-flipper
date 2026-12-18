@@ -3,21 +3,62 @@
 #include <errno.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/printk.h>
 
 #include "clock.h"
+#include "evlog.h"
 #include "motion.h"
 
 #define REFIRE_GUARD_S (90 * 60)
 #define BUSY_RETRY_MS 1000
+#define SKIP_LOOKBACK_S (7 * 24 * 3600) /* older misses aren't worth the CPU */
 
 static struct k_work_delayable tick_work;
 static int64_t last_fired[SCHED_MAX];
+static bool synced;
 
 bool scheduler_entry_due(const struct sched_entry *e, const struct civil_time *lt)
 {
 	return e->enabled && (e->days & BIT(lt->wday)) && e->hour == lt->hour &&
 	       e->minute == lt->minute;
+}
+
+/* At the first sync after boot: log the entries that fell due while the
+ * clock was unknown and so didn't run. Minutes from boot up to, not
+ * including, the current one (that one still runs normally). */
+static void log_skipped(const struct tz_info *tz, int64_t now)
+{
+	int64_t from = now - k_uptime_get() / 1000;
+	int64_t to = now - now % 60;
+	unsigned int count = 0;
+	uint8_t last = 0, last_action = 0;
+
+	from = MAX(from, to - SKIP_LOOKBACK_S);
+	for (int64_t t = ROUND_UP(from, 60); t < to; t += 60) {
+		struct civil_time lt;
+
+		tz_localtime(tz, t, &lt);
+		for (int i = 0; i < SCHED_MAX; i++) {
+			struct sched_entry e;
+
+			(void)config_get_sched(i, &e);
+			if (scheduler_entry_due(&e, &lt)) {
+				count++;
+				last = (uint8_t)i;
+				last_action = e.action;
+			}
+		}
+	}
+	if (count > 0) {
+		uint8_t d[4];
+
+		sys_put_le16((uint16_t)MIN(count, UINT16_MAX), d);
+		d[2] = last;
+		d[3] = last_action;
+		evlog_add(EV_SCHED_SKIPPED, EV_SRC_SYS, 0, d, sizeof(d));
+		printk("sched: %u entries skipped before the first time sync\n", count);
+	}
 }
 
 static void tick(struct k_work *work)
@@ -34,6 +75,11 @@ static void tick(struct k_work *work)
 
 	clock_get_tz(&tz);
 	tz_localtime(&tz, now, &lt);
+
+	if (!synced) {
+		synced = true;
+		log_skipped(&tz, now);
+	}
 
 	/* The highest matching index wins if several share a minute. */
 	int due = -1;
@@ -52,7 +98,7 @@ static void tick(struct k_work *work)
 		struct sched_entry e;
 
 		(void)config_get_sched(due, &e);
-		int err = motion_request((enum motion_action)e.action);
+		int err = motion_request((enum motion_action)e.action, EV_SRC_SCHED(due));
 
 		if (err == -EBUSY) {
 			k_work_reschedule(&tick_work, K_MSEC(BUSY_RETRY_MS));

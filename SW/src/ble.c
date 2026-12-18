@@ -13,6 +13,7 @@
 #include <zephyr/sys/printk.h>
 
 #include "config.h"
+#include "evlog.h"
 #include "motion.h"
 #include "proto.h"
 
@@ -20,6 +21,7 @@
 #define AUTH_TIMEOUT K_SECONDS(10)
 #define PAIRING_TIMEOUT K_SECONDS(60) /* time to type the passkey on the phone */
 #define BACKOFF_MAX_S 64
+#define REJECT_LOG_INTERVAL_MS (60 * 60 * 1000)
 
 /* Security a link needs for the bonded-link ops (slot 0xFF). Secure build:
  * LESC with passkey (L4). Open pairing (development): any encrypted bond. */
@@ -57,6 +59,9 @@ static K_MUTEX_DEFINE(ctx_lock);
 
 static int64_t boot_ms_pairing_end;
 static unsigned int fail_count;
+static unsigned int rejects_unlogged;
+static int64_t reject_logged_ms;
+static bool reject_logged_once;
 static struct k_work_delayable adv_work;
 static struct k_work notify_work;
 
@@ -145,8 +150,28 @@ static void auth_timeout(struct k_work *work)
 	k_mutex_unlock(&ctx_lock);
 }
 
+/* Rejected frames and pairings: at most one log entry an hour, with the
+ * count since the last entry, so an attacker can't flood the log. */
+static void log_reject(void)
+{
+	int64_t now = k_uptime_get();
+
+	rejects_unlogged++;
+	if (reject_logged_once && now - reject_logged_ms < REJECT_LOG_INTERVAL_MS) {
+		return;
+	}
+	uint8_t d[3] = {EV_SEC_REJECTED, (uint8_t)MIN(rejects_unlogged, UINT16_MAX),
+			(uint8_t)(MIN(rejects_unlogged, UINT16_MAX) >> 8)};
+
+	evlog_add(EV_SECURITY, EV_SRC_SYS, 0, d, sizeof(d));
+	rejects_unlogged = 0;
+	reject_logged_ms = now;
+	reject_logged_once = true;
+}
+
 static void drop(struct conn_ctx *ctx)
 {
+	log_reject();
 	fail_count++;
 	printk("ble: rejected frame, dropping connection (fail %u)\n", fail_count);
 	bt_conn_disconnect(ctx->conn, BT_HCI_ERR_AUTH_FAIL);
@@ -315,6 +340,7 @@ static void auth_cancel(struct bt_conn *conn)
 static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 {
 	ARG_UNUSED(conn);
+	log_reject();
 	fail_count++;
 	printk("ble: pairing failed %d\n", reason);
 	bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
@@ -327,6 +353,13 @@ static void pairing_complete(struct bt_conn *conn, bool bonded)
 		/* SC-only should make this impossible; never keep a weak bond. */
 		bt_unpair(BT_ID_DEFAULT, bt_conn_get_dst(conn));
 		bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
+		return;
+	}
+	if (bonded) {
+		uint8_t d[7] = {EV_SEC_BONDED};
+
+		memcpy(d + 1, bt_conn_get_dst(conn)->a.val, 6);
+		evlog_add(EV_SECURITY, EV_SRC_SYS, 0, d, sizeof(d));
 	}
 }
 

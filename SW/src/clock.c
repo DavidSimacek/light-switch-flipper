@@ -1,8 +1,10 @@
 #include "clock.h"
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 
 #include "config.h"
+#include "evlog.h"
 
 static K_MUTEX_DEFINE(lock);
 static bool valid;
@@ -15,12 +17,32 @@ void clock_init(void)
 	clock_tz_changed();
 }
 
-void clock_set(int64_t utc)
+void clock_set(int64_t utc, uint8_t src)
 {
+	int64_t up_ms = k_uptime_get();
+	bool first;
+	int64_t delta = 0;
+
 	k_mutex_lock(&lock, K_FOREVER);
-	boot_utc_ms = utc * 1000 - k_uptime_get();
+	first = !valid;
+	if (valid) {
+		delta = utc - (boot_utc_ms + up_ms) / 1000;
+	}
+	boot_utc_ms = utc * 1000 - up_ms;
 	valid = true;
 	k_mutex_unlock(&lock);
+
+	/* Every controller syncs on connect: log only real corrections, and the
+	 * first sync, whose uptime dates the events logged before it. */
+	uint8_t d[4];
+
+	if (first) {
+		sys_put_le32((uint32_t)(up_ms / 1000), d);
+		evlog_add(EV_TIME_SYNC, src, EV_F_X, d, sizeof(d));
+	} else if (delta != 0) {
+		sys_put_le32((uint32_t)(int32_t)CLAMP(delta, INT32_MIN, INT32_MAX), d);
+		evlog_add(EV_TIME_SYNC, src, 0, d, sizeof(d));
+	}
 	if (listener) {
 		listener();
 	}

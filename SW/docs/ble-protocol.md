@@ -59,7 +59,7 @@ mac     = HMAC-SHA256(key[slot], nonce ‖ all bytes before mac)[0:8]
 - `counter` starts above 0 and must strictly increase within a connection. A replay or reorder drops the connection.
 - All frames in one connection must use the same `slot`.
 - The response echoes the counter. Responses and events are MACed with the same key, so the client must verify them too.
-- **Slot `0xFF`** (bonded link): the MAC is ignored, and is all zeros in replies. It only works on a link encrypted with an LESC+MITM bond, and only for `GET_STATE`, `LIST_KEYS`, `ADD_KEY` and `REMOVE_KEY`.
+- **Slot `0xFF`** (bonded link): the MAC is ignored, and is all zeros in replies. It only works on a link encrypted with an LESC+MITM bond, and only for `GET_STATE`, `LIST_KEYS`, `ADD_KEY`, `REMOVE_KEY` and `GET_LOG`.
 
 ### Opcodes
 
@@ -77,6 +77,7 @@ mac     = HMAC-SHA256(key[slot], nonce ‖ all bytes before mac)[0:8]
 | 0x0A | ADD_KEY | u8 slot (0..3). Bonded link only. | 16-byte key |
 | 0x0B | REMOVE_KEY | u8 slot. Bonded link only. | – |
 | 0x0C | FACTORY_RESET | – | –, then the device clears bonds, keys, schedule and TZ, and disconnects. Motion calibration and passkey are kept. |
+| 0x0D | GET_LOG | u32 first event number | u32 resume ‖ u8 count ‖ count × LOG RECORD (at most 3). Also on the bonded link. |
 
 **STATE** (18 bytes):
 
@@ -115,6 +116,38 @@ How the device runs the schedule:
 - Schedules run autonomously, but only while the clock is valid. After a power cut they are paused until the next `SET_TIME`.
 - Actions missed while paused are skipped, not replayed.
 - Each entry fires at most once per 90 min, so the repeated hour when DST ends doesn't flip twice.
+
+### Event log
+
+The device keeps an event log in its QSPI flash: a 1 MB ring of about 32 000 events, where the oldest are overwritten. Firmware updates keep it.
+
+To read it, send `GET_LOG` with the number of the first event you want. Then send it again with the returned `resume` value, until `count` is 0. An app stores the last `resume` it got, so the next time it only fetches new events. Numbers that the ring has already overwritten are skipped. If `resume` is lower than the cursor you sent, the log was erased: start again from 0.
+
+**LOG RECORD** (20 bytes):
+
+| Offset | Field |
+|---|---|
+| 0 | u32 event number |
+| 4 | u32 time: UTC seconds, or seconds since boot when flag bit 0 is set |
+| 8 | u16 boot number (counts up at every power-up or reset) |
+| 10 | u8 type |
+| 11 | u8 flags: bit 0 = time is since boot (clock not synced yet), bit 1 = type-specific |
+| 12 | u8 source: `0x00` firmware, `0x01` serial, `0x10`+n BLE key slot n, `0x1F` bonded link, `0x20`+i schedule entry i |
+| 13 | 7 bytes data, per type |
+
+Before the first sync after a power-up, the clock is unknown. Events from that period carry seconds since boot. The first `time_sync` of a boot (flag bit 1) carries its own uptime, so `UTC at boot = its time − its uptime`, which dates the earlier events of that boot.
+
+| Type | Name | Data |
+|---|---|---|
+| 1 | boot | u32 reset cause (Zephyr `RESET_*` bits; 0 = power-on) ‖ major ‖ minor ‖ patch. Bit 1: test boot of a new image. |
+| 2 | time_sync | i32 correction in s (new − old). Only logged when it isn't 0. Bit 1: first sync since boot, and then the data is the u32 uptime in s at the sync instead. |
+| 3 | switch | action (1 ON, 2 OFF, 3 IDLE, 4 RELEASE) ‖ result (0 done, 1 busy, 2 not calibrated, 3 invalid) ‖ switch state after (0 unknown, 1 ON, 2 OFF). Busy retries of the schedule aren't logged. |
+| 4 | servo_release | u16 pulse µs that the 3 s hold watchdog cut off. It says the servo was powered for too long, not whether it reached the target: there is no position feedback. |
+| 5 | fw | kind ‖ major ‖ minor ‖ patch. Kinds: 1 upload refused (not newer), 2 upload complete (boots in test mode next), 3 test boot, 4 confirmed, 5 test boot unhealthy (rebooting to the old image), 6 rolled back (version of the failed image), 7 confirm failed. |
+| 6 | config | kind ‖ … Kinds: 1 motion (u16 on ‖ u16 off ‖ u16 idle), 2 schedule (index ‖ enabled ‖ days ‖ hour ‖ minute ‖ action), 3 TZ (i16 standard offset, minutes east ‖ has DST). |
+| 7 | security | kind ‖ … Kinds: 1 bonded (6-byte peer address, little-endian), 2 rejected (u16 rejected frames and pairings since the last entry; at most one entry per hour), 3 key added (slot), 4 key removed (slot), 5 factory reset, 6 passkey set, 7 passkey cleared. |
+| 8 | sched_skipped | u16 count ‖ last entry ‖ its action. Entries that fell due between boot and the first sync, and so didn't run. Logged at the first sync, looking back at most 7 days. The time the device was without power is unknown and isn't covered. |
+| 9 | log_dropped | u16 events lost because the write queue was full. |
 
 ### Status codes
 

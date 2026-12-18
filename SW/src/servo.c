@@ -39,21 +39,21 @@ static K_WORK_DELAYABLE_DEFINE(hold_work, hold_expired);
 static void hold_expired(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	bool released = false;
+	uint32_t released = 0;
 
 	k_mutex_lock(&lock, K_FOREVER);
 	/* A new pulse set while this was waiting for the lock rearmed it. */
 	if (current_us != 0 && k_uptime_get() - set_ms >= HOLD_MAX_MS &&
 	    pwm_set_pulse_dt(&servo, 0) == 0) {
 		printk("servo: held %u us for %d ms, released\n", current_us, HOLD_MAX_MS);
+		released = current_us;
 		current_us = 0;
-		released = true;
 	}
 	k_mutex_unlock(&lock);
 
 	/* Outside the lock: the listener may read the servo state. */
 	if (released && release_listener) {
-		release_listener();
+		release_listener(released);
 	}
 }
 

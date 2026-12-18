@@ -159,6 +159,7 @@ Flips and configuration (stored in flash, kept across power cuts):
 | `time <unix>` / `tz <POSIX TZ>` | set the clock / time zone, e.g. `tz CET-1CEST,M3.5.0,M10.5.0/3` |
 | `sched` | list the schedule; `sched 0 on 07:30 1111100` (days Mon..Sun), `sched 0 clear` |
 | `unpair` | forget all bonded phones and controller keys, clear schedule and TZ |
+| `log [n]` | print the last n events from the event log (default 20) |
 | `help` | list the commands |
 
 A flip runs, for ON (OFF mirrored):
@@ -259,7 +260,16 @@ python tools/ble_client.py pair   LSF-1A2B          # within 3 min of power-on
 python tools/ble_client.py addkey LSF-1A2B --slot 0 # prints the key
 python tools/ble_client.py on     LSF-1A2B --key <32 hex>
 python tools/ble_client.py jog    LSF-1A2B 1500 --key <32 hex>   # raw pulse (µs), held for 3 s at most
+python tools/ble_client.py log    LSF-1A2B --key <32 hex> [--from 120]   # event log
 ```
+
+### Event log
+
+The firmware logs every boot (with reset reason and version), time sync
+correction, switch movement, servo watchdog release, firmware update step,
+configuration change and security event to the 2 MB QSPI flash (1 MB ring,
+about 32 000 events). Read it with `log` over serial or `ble_client.py log`
+over BLE. Format and event list: [`docs/ble-protocol.md`](docs/ble-protocol.md#event-log).
 
 ### Unit tests
 
@@ -267,4 +277,11 @@ The TZ/DST parser is tested under QEMU:
 
 ```bash
 west build -p always -b qemu_cortex_m3 -d build-tz tests/tz -t run
+```
+
+The event log ring (wrap-around, torn writes) runs on `native_sim` with the
+flash simulator:
+
+```bash
+west build -p always -b native_sim -d build-evlog tests/evlog -t run
 ```

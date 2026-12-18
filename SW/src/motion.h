@@ -36,8 +36,9 @@ enum switch_state {
 void motion_init(void);
 
 /* 0 if queued; -EBUSY, -EINVAL, or -EACCES when ON/OFF is requested but
- * the end points have not been calibrated yet. */
-int motion_request(enum motion_action action);
+ * the end points have not been calibrated yet. src (EV_SRC_*) goes into the
+ * event log, with the outcome. */
+int motion_request(enum motion_action action, uint8_t src);
 
 /* Calibration: move straight to a pulse width. Refused while busy. */
 int motion_jog(uint32_t us);

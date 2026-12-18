@@ -12,6 +12,7 @@ follow the same steps. Needs `pip install bleak`.
   python ble_client.py motion  LSF-1A2B --key <hex> [--set on_us=1900 kick_on_us=150 ...]
   python ble_client.py sched   LSF-1A2B --key <hex> [--set 0 on 07:30 1111100 | --clear 0]
   python ble_client.py reset   LSF-1A2B --key <hex>
+  python ble_client.py log     LSF-1A2B --key <hex> [--from 120]   # event log
 
 Every keyed session first sends SET_TIME with the PC's clock and --tz.
 The key can also come from the LSF_KEY environment variable.
@@ -38,7 +39,7 @@ VER = 1
 SLOT_LINK = 0xFF
 OP = dict(GET_STATE=1, ACTION=2, JOG=3, SET_TIME=4, GET_MOTION=5, SET_MOTION=6,
           GET_SCHED=7, SET_SCHED=8, LIST_KEYS=9, ADD_KEY=10, REMOVE_KEY=11,
-          FACTORY_RESET=12)
+          FACTORY_RESET=12, GET_LOG=13)
 ACTIONS = dict(on=1, off=2, idle=3, release=4)
 STATUS = {0: "ok", 1: "bad frame", 3: "busy", 4: "invalid", 5: "not calibrated",
           6: "needs bonded link", 7: "no key", 8: "unknown op", 9: "storage"}
@@ -91,6 +92,100 @@ class Session:
 
     async def sync_time(self, tz: str):
         await self.request("SET_TIME", struct.pack("<qB", int(time.time()), 1) + tz.encode())
+
+
+EV_NAMES = {1: "boot", 2: "time_sync", 3: "switch", 4: "servo_release", 5: "fw", 6: "config",
+            7: "security", 8: "sched_skipped", 9: "log_dropped"}
+ACTION_NAMES = {1: "on", 2: "off", 3: "idle", 4: "release"}
+SW_RESULTS = {0: "done", 1: "busy", 2: "not calibrated", 3: "invalid"}
+FW_KINDS = {1: "upload refused", 2: "upload complete, test boot next", 3: "test boot",
+            4: "confirmed", 5: "test boot unhealthy, reverting", 6: "rolled back from",
+            7: "confirm failed"}
+SEC_KINDS = {1: "bonded", 2: "rejected", 3: "key added", 4: "key removed", 5: "factory reset",
+             6: "passkey set", 7: "passkey cleared"}
+RESET_CAUSES = {0x1: "pin", 0x2: "software", 0x4: "brownout", 0x8: "power-on", 0x10: "watchdog",
+                0x20: "debug", 0x40: "security", 0x80: "low-power wake", 0x100: "cpu lockup",
+                0x200: "parity", 0x400: "pll", 0x800: "clock", 0x1000: "hardware",
+                0x2000: "user", 0x4000: "temperature"}
+F_UPTIME, F_X = 1, 2
+LOG_REC = struct.Struct("<IIHBBB7s")
+
+
+def src_name(s: int) -> str:
+    if s == 0:
+        return "fw"
+    if s == 1:
+        return "serial"
+    if s == 0x1F:
+        return "ble-link"
+    if s & 0xF0 == 0x10:
+        return f"ble-key{s & 15}"
+    if s & 0xF0 == 0x20:
+        return f"sched{s & 15}"
+    return f"src{s:02x}"
+
+
+def describe(typ: int, flags: int, d: bytes) -> str:
+    if typ == 1:
+        cause, = struct.unpack_from("<I", d)
+        names = [n for b, n in RESET_CAUSES.items() if cause & b] or ["power-on"]
+        return f"reset={'+'.join(names)} fw={d[4]}.{d[5]}.{d[6]}" + (" test-image" if flags & F_X else "")
+    if typ == 2:
+        if flags & F_X:
+            return f"first sync, {struct.unpack_from('<I', d)[0]} s after boot"
+        return f"corrected by {struct.unpack_from('<i', d)[0]:+d} s"
+    if typ == 3:
+        return (f"{ACTION_NAMES.get(d[0], d[0])}: {SW_RESULTS.get(d[1], d[1])}, "
+                f"switch {['unknown', 'on', 'off'][d[2]] if d[2] < 3 else d[2]}")
+    if typ == 4:
+        return f"hold cut off after 3 s at {struct.unpack_from('<H', d)[0]} us"
+    if typ == 5:
+        return f"{FW_KINDS.get(d[0], d[0])} {d[1]}.{d[2]}.{d[3]}"
+    if typ == 6:
+        if d[0] == 1:
+            on, off, idle = struct.unpack_from("<HHH", d, 1)
+            return f"motion on={on} off={off} idle={idle}"
+        if d[0] == 2:
+            days = "".join("1" if d[3] >> b & 1 else "0" for b in range(7))
+            return (f"sched {d[1]}: {'on ' if d[2] else 'dis'} {ACTION_NAMES.get(d[6], d[6])} "
+                    f"{d[4]:02}:{d[5]:02} {days}")
+        if d[0] == 3:
+            off, = struct.unpack_from("<h", d, 1)
+            return f"tz std UTC{off / 60:+g}h{' with DST' if d[3] else ''}"
+    if typ == 7:
+        k = SEC_KINDS.get(d[0], d[0])
+        if d[0] == 1:
+            return f"{k} {':'.join(f'{b:02X}' for b in reversed(d[1:7]))}"
+        if d[0] == 2:
+            return f"{k} {struct.unpack_from('<H', d, 1)[0]} connection(s)"
+        if d[0] in (3, 4):
+            return f"{k} slot {d[1]}"
+        return str(k)
+    if typ == 8:
+        n, = struct.unpack_from("<H", d)
+        return f"{n} entries not run (clock unset), last: entry {d[2]} {ACTION_NAMES.get(d[3], d[3])}"
+    if typ == 9:
+        return f"{struct.unpack_from('<H', d)[0]} events lost"
+    return d.hex()
+
+
+def print_log(recs: list[tuple]):
+    # Date the events logged before the first sync of their boot: that sync
+    # carries the uptime it happened at.
+    sync = {}
+    for seq, t, boot, typ, flags, src, d in recs:
+        if typ == 2 and flags & F_X and boot not in sync:
+            sync[boot] = t - struct.unpack_from("<I", d)[0]  # UTC at boot
+    for seq, t, boot, typ, flags, src, d in recs:
+        if flags & F_UPTIME:
+            if boot in sync:
+                when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(sync[boot] + t)) + "~"
+            else:
+                when = f"boot+{t} s".ljust(20)
+        else:
+            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + " "
+        print(f"#{seq:<6} boot {boot:<4} {when} {EV_NAMES.get(typ, typ):<13} "
+              f"{src_name(src):<9} {describe(typ, flags, d)}")
 
 
 def print_state(p: bytes, prefix=""):
@@ -164,12 +259,22 @@ async def run(a):
         elif a.cmd == "reset":
             await s.request("FACTORY_RESET")
             print("reset done")
+        elif a.cmd == "log":
+            recs, cursor = [], a.from_seq
+            while True:
+                p = await s.request("GET_LOG", struct.pack("<I", cursor))
+                cursor, n = struct.unpack_from("<IB", p)
+                recs += [LOG_REC.unpack_from(p, 5 + i * LOG_REC.size) for i in range(n)]
+                if n == 0:
+                    break
+            print_log(recs)
+            print(f"next: --from {cursor}  ('~' = dated from the first sync of that boot)")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cmd", choices=["scan", "pair", "addkey", "state", "motion", "sched", "reset",
-                                   "jog", *ACTIONS])
+                                   "jog", "log", *ACTIONS])
     p.add_argument("name", nargs="?")
     p.add_argument("pulse", nargs="?", type=int, help="jog: pulse width in us (600..2400)")
     p.add_argument("--key", default=os.environ.get("LSF_KEY"), help="32 hex chars")
@@ -177,6 +282,7 @@ def main():
     p.add_argument("--tz", default=DEFAULT_TZ, help="POSIX TZ sent with the time sync")
     p.add_argument("--set", nargs="+")
     p.add_argument("--clear", type=int)
+    p.add_argument("--from", dest="from_seq", type=int, default=0, help="log: first event number")
     a = p.parse_args()
     if a.cmd != "scan" and not a.name:
         p.error("device name required")

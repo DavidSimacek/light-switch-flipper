@@ -7,6 +7,7 @@
 #include <zephyr/sys/printk.h>
 
 #include "config.h"
+#include "evlog.h"
 #include "servo.h"
 
 #define MOTION_STACK_SIZE 1024
@@ -18,6 +19,7 @@ static struct k_work motion_work;
 
 static atomic_t busy;
 static enum motion_action pending;
+static uint8_t pending_src;
 static atomic_t state = ATOMIC_INIT(SWITCH_UNKNOWN);
 static motion_listener_t listener;
 
@@ -89,6 +91,21 @@ static void notify(void)
 	}
 }
 
+static void log_switch(enum motion_action action, uint8_t src, uint8_t result)
+{
+	uint8_t d[3] = {(uint8_t)action, result, (uint8_t)atomic_get(&state)};
+
+	evlog_add(EV_SWITCH, src, 0, d, sizeof(d));
+}
+
+static void on_servo_release(uint32_t us)
+{
+	uint8_t d[2] = {(uint8_t)us, (uint8_t)(us >> 8)};
+
+	evlog_add(EV_SERVO_RELEASE, EV_SRC_SYS, 0, d, sizeof(d));
+	notify();
+}
+
 static void motion_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -114,6 +131,7 @@ static void motion_handler(struct k_work *work)
 		break;
 	}
 
+	log_switch(pending, pending_src, EV_SW_DONE);
 	atomic_clear(&busy);
 	notify();
 }
@@ -126,21 +144,28 @@ void motion_init(void)
 	k_thread_name_set(&motion_q.thread, "motion");
 	k_work_init(&motion_work, motion_handler);
 	/* The watchdog changes the pulse in STATE: tell the controllers. */
-	servo_set_release_listener(notify);
+	servo_set_release_listener(on_servo_release);
 }
 
-int motion_request(enum motion_action action)
+int motion_request(enum motion_action action, uint8_t src)
 {
 	if (action < MOTION_ON || action > MOTION_RELEASE) {
+		log_switch(action, src, EV_SW_INVALID);
 		return -EINVAL;
 	}
 	if ((action == MOTION_ON || action == MOTION_OFF) && !config_motion_calibrated()) {
+		log_switch(action, src, EV_SW_NOT_CALIBRATED);
 		return -EACCES;
 	}
 	if (!atomic_cas(&busy, 0, 1)) {
+		/* The scheduler retries every second: log only its final run. */
+		if (!EV_SRC_IS_SCHED(src)) {
+			log_switch(action, src, EV_SW_BUSY);
+		}
 		return -EBUSY;
 	}
 	pending = action;
+	pending_src = src;
 	k_work_submit_to_queue(&motion_q, &motion_work);
 	return 0;
 }

@@ -14,8 +14,9 @@
  * corrected at every sync.
  */
 
-/* Unix time (UTC) from a controller. Calls the listener. */
-void clock_set(int64_t utc);
+/* Unix time (UTC) from a controller (src: EV_SRC_*). Logs the correction
+ * and calls the listener. */
+void clock_set(int64_t utc, uint8_t src);
 
 bool clock_valid(void);
 

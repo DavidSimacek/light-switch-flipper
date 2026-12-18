@@ -24,7 +24,7 @@ int servo_set_us(uint32_t *us);
 
 /* Called from the system work queue when the watchdog has stopped the
  * pulses (not for servo_off()). */
-typedef void (*servo_listener_t)(void);
+typedef void (*servo_listener_t)(uint32_t released_us);
 void servo_set_release_listener(servo_listener_t cb);
 
 /* Stops the pulses; an SG90 then stops holding its position. */

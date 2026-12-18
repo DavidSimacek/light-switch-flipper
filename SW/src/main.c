@@ -4,6 +4,7 @@
 #include "ble.h"
 #include "clock.h"
 #include "config.h"
+#include "evlog.h"
 #include "fbl.h"
 #include "motion.h"
 #include "scheduler.h"
@@ -16,6 +17,8 @@ int main(void)
 	bool healthy = true;
 
 	printk("light-switch-flipper boot\n");
+	/* First, so the boot event leads and everything after it is logged. */
+	evlog_init();
 
 	if (servo_init() != 0) {
 		printk("servo PWM not ready\n");

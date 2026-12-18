@@ -38,6 +38,7 @@ enum proto_op {
 	OP_ADD_KEY = 0x0A,
 	OP_REMOVE_KEY = 0x0B,
 	OP_FACTORY_RESET = 0x0C,
+	OP_GET_LOG = 0x0D,
 	OP_RSP_FLAG = 0x80,
 	OP_EVT_STATE = 0xC0,
 };

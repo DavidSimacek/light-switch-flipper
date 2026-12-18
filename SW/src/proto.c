@@ -11,6 +11,7 @@
 #include "ble.h"
 #include "clock.h"
 #include "config.h"
+#include "evlog.h"
 #include "motion.h"
 #include "servo.h"
 #include "tz.h"
@@ -21,6 +22,10 @@
 #define STATE_LEN 18
 #define MOTION_LEN 17
 #define SCHED_LEN 5
+#define LOG_PER_FRAME 3 /* u32 resume | u8 count | 3 x 20 bytes */
+
+BUILD_ASSERT(PROTO_RSP_HDR_LEN + 5 + LOG_PER_FRAME * EVLOG_REC_LEN + PROTO_MAC_LEN <=
+	     PROTO_MAX_FRAME);
 
 /* ---- crypto ---------------------------------------------------------------*/
 
@@ -200,6 +205,7 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 	struct motion_cfg c;
 	struct sched_entry e;
 	int err;
+	uint8_t src = s->slot >= 0 ? EV_SRC_BLE(s->slot) : EV_SRC_BLE_LINK;
 
 	*out_n = 0;
 
@@ -212,7 +218,7 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 		if (n != 1) {
 			return ST_BAD_FRAME;
 		}
-		return status_from_err(motion_request((enum motion_action)p[0]));
+		return status_from_err(motion_request((enum motion_action)p[0], src));
 
 	case OP_JOG:
 		if (n != 2) {
@@ -232,6 +238,7 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 		}
 		if (p[8] & BIT(0)) {
 			char tz[TZ_MAX_LEN];
+			char old[TZ_MAX_LEN];
 			struct tz_info t;
 			size_t tz_len = n - 9;
 
@@ -243,12 +250,16 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 			if (tz_parse(tz, &t) != 0) {
 				return ST_INVALID;
 			}
+			config_get_tz(old);
 			err = config_set_tz(tz);
 			if (err) {
 				return status_from_err(err);
 			}
+			if (strcmp(old, tz) != 0) {
+				evlog_config_tz(src);
+			}
 		}
-		clock_set(utc);
+		clock_set(utc, src);
 		return ST_OK;
 	}
 
@@ -262,7 +273,11 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 			return ST_BAD_FRAME;
 		}
 		get_motion(p, &c);
-		return status_from_err(config_set_motion(&c));
+		err = config_set_motion(&c);
+		if (err == 0) {
+			evlog_config_motion(src, &c);
+		}
+		return status_from_err(err);
 
 	case OP_GET_SCHED:
 		if (n != 1 || p[0] >= SCHED_MAX) {
@@ -287,7 +302,11 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 		e.hour = p[3];
 		e.minute = p[4];
 		e.action = p[5];
-		return status_from_err(config_set_sched(p[0], &e));
+		err = config_set_sched(p[0], &e);
+		if (err == 0) {
+			evlog_config_sched(src, p[0], &e);
+		}
+		return status_from_err(err);
 
 	case OP_LIST_KEYS:
 		out[0] = config_key_mask();
@@ -314,6 +333,7 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 		if (err == 0) {
 			memcpy(out, key, KEY_LEN);
 			*out_n = KEY_LEN;
+			evlog_security(src, EV_SEC_KEY_ADDED, p[0]);
 		}
 		memset(key, 0, sizeof(key));
 		return status_from_err(err);
@@ -326,11 +346,38 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 		if (n != 1 || p[0] >= KEY_SLOTS) {
 			return ST_INVALID;
 		}
-		return status_from_err(config_clear_key(p[0]));
+		err = config_clear_key(p[0]);
+		if (err == 0) {
+			evlog_security(src, EV_SEC_KEY_REMOVED, p[0]);
+		}
+		return status_from_err(err);
 
 	case OP_FACTORY_RESET:
+		evlog_security(src, EV_SEC_RESET, 0);
 		*reset = true;
 		return ST_OK;
+
+	case OP_GET_LOG: {
+		/* u32 from seq -> u32 resume | u8 count | count records */
+		struct evlog_rec recs[LOG_PER_FRAME];
+		uint32_t resume;
+
+		if (n != 4) {
+			return ST_BAD_FRAME;
+		}
+		int cnt = evlog_read(sys_get_le32(p), recs, LOG_PER_FRAME, &resume);
+
+		if (cnt < 0) {
+			return ST_STORAGE;
+		}
+		sys_put_le32(resume, out);
+		out[4] = (uint8_t)cnt;
+		for (int i = 0; i < cnt; i++) {
+			evlog_rec_encode(&recs[i], out + 5 + i * EVLOG_REC_LEN);
+		}
+		*out_n = 5 + cnt * EVLOG_REC_LEN;
+		return ST_OK;
+	}
 
 	default:
 		return ST_UNKNOWN_OP;
@@ -341,7 +388,7 @@ static uint8_t execute(struct proto_session *s, uint8_t op, const uint8_t *p, si
 static bool link_op_allowed(uint8_t op)
 {
 	return op == OP_GET_STATE || op == OP_LIST_KEYS || op == OP_ADD_KEY ||
-	       op == OP_REMOVE_KEY;
+	       op == OP_REMOVE_KEY || op == OP_GET_LOG;
 }
 
 enum proto_result proto_handle(struct proto_session *s, const uint8_t *req, size_t req_len,

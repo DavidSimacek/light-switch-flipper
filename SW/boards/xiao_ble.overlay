@@ -54,3 +54,18 @@
 		home-pulse = <PWM_USEC(1500)>;
 	};
 };
+
+/* Event log (src/evlog.c): the first 1 MB of the 2 MB QSPI flash, which
+ * nothing else uses. Firmware updates don't touch it. */
+&p25q16h {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		evlog_partition: partition@0 {
+			label = "evlog";
+			reg = <0x00000000 0x00100000>;
+		};
+	};
+};
