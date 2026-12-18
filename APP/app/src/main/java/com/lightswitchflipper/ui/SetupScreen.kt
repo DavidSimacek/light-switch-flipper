@@ -13,12 +13,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lightswitchflipper.ble.bluetoothAdapter
@@ -59,6 +61,7 @@ fun SetupScreen(ui: UiState, vm: AppViewModel) {
             items(ui.found, key = { it.device.address }) { f ->
                 ListItem(
                     onClick = { vm.setUp(f) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     supportingContent = { Text("${f.device.address} · signal ${f.rssi} dBm") },
                 ) { Text(f.name) }
             }

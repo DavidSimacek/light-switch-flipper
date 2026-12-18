@@ -17,6 +17,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -34,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.lightswitchflipper.protocol.Action
 import com.lightswitchflipper.protocol.EventText
@@ -55,6 +57,7 @@ fun ScheduleScreen(ui: UiState, enabled: Boolean, vm: AppViewModel) {
             items(used, key = { it.index }) { e ->
                 ListItem(
                     onClick = { editing = e },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     enabled = enabled,
                     supportingContent = { Text(EventText.days(e.days)) },
                     trailingContent = {

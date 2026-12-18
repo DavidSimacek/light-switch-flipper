@@ -62,7 +62,7 @@ data class LogPage(val resume: Long, val records: List<LogRecord>) {
 object EventText {
     private val types = mapOf(
         1 to "Boot", 2 to "Time sync", 3 to "Switch", 4 to "Servo released", 5 to "Firmware",
-        6 to "Config", 7 to "Security", 8 to "Schedule skipped", 9 to "Log dropped",
+        6 to "Config", 7 to "Security", 8 to "Schedule skipped", 9 to "Log dropped", 10 to "Crash",
     )
     private val actions = mapOf(1 to "ON", 2 to "OFF", 3 to "idle", 4 to "release")
     private val results = mapOf(0 to "done", 1 to "busy", 2 to "not calibrated", 3 to "invalid")
@@ -143,6 +143,9 @@ object EventText {
             }
             8 -> "${u16(d, 0)} entries didn't run (clock not set), last: #${d[2]} ${actions[d[3].toInt()]}"
             9 -> "${u16(d, 0)} events lost"
+            10 -> "crashed before this boot: reason ${d[0]}, pc 0x%08x, thread %s"
+                .format(u32(d, 1), d.copyOfRange(5, 7).filter { it != 0.toByte() }
+                    .toByteArray().decodeToString().ifEmpty { "?" } + "…")
             else -> d.joinToString("") { "%02x".format(it) }
         }
     }
