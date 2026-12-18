@@ -8,7 +8,7 @@ follow the same steps. Needs `pip install bleak`.
   python ble_client.py addkey  LSF-1A2B --slot 0    # on the bonded link, prints the key
   python ble_client.py state   LSF-1A2B --key <hex>
   python ble_client.py on|off|idle|release LSF-1A2B --key <hex>
-  python ble_client.py jog     LSF-1A2B 1500 --key <hex>   # raw pulse in us, held until release
+  python ble_client.py jog     LSF-1A2B 1500 --key <hex>   # raw pulse in us, held for 3 s at most
   python ble_client.py motion  LSF-1A2B --key <hex> [--set on_us=1900 kick_on_us=150 ...]
   python ble_client.py sched   LSF-1A2B --key <hex> [--set 0 on 07:30 1111100 | --clear 0]
   python ble_client.py reset   LSF-1A2B --key <hex>

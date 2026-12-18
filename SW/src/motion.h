@@ -15,6 +15,7 @@
  *   2. on_us, wait travel_ms
  *   3. end mode: back to idle (wait return_ms) or stay; then stop pulses or
  *      keep holding.
+ * Holding is capped: servo.c releases any position after 3 s.
  */
 
 enum motion_action {
@@ -44,7 +45,9 @@ int motion_jog(uint32_t us);
 bool motion_busy(void);
 enum switch_state motion_switch_state(void);
 
-/* Called from the motion queue when a sequence starts and ends. */
+/* Called when the servo state changes: from the motion queue when a
+ * sequence starts and ends, from the jog caller after a jog, and from the
+ * system work queue when the servo watchdog releases. */
 typedef void (*motion_listener_t)(void);
 void motion_set_listener(motion_listener_t cb);
 

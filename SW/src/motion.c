@@ -125,6 +125,8 @@ void motion_init(void)
 			   MOTION_PRIORITY, NULL);
 	k_thread_name_set(&motion_q.thread, "motion");
 	k_work_init(&motion_work, motion_handler);
+	/* The watchdog changes the pulse in STATE: tell the controllers. */
+	servo_set_release_listener(notify);
 }
 
 int motion_request(enum motion_action action)
@@ -151,6 +153,9 @@ int motion_jog(uint32_t us)
 	int err = servo_set_us(&us);
 
 	atomic_clear(&busy);
+	if (err == 0) {
+		notify();
+	}
 	return err;
 }
 

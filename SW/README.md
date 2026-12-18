@@ -166,6 +166,8 @@ A flip runs, for ON (OFF mirrored):
 2. `on`, held for `travel_ms`;
 3. the end mode: back to idle (`return_ms`) or stay there, then stop pulses or keep holding.
 
+Holding is capped: the firmware releases the servo after 3 s at any position (end mode, `jog`, or anything else), because the SG90 can't report whether it reached the target and a stalled SG90 overheats.
+
 ### Calibration before assembly
 
 ```
@@ -256,7 +258,7 @@ python tools/ble_client.py scan
 python tools/ble_client.py pair   LSF-1A2B          # within 3 min of power-on
 python tools/ble_client.py addkey LSF-1A2B --slot 0 # prints the key
 python tools/ble_client.py on     LSF-1A2B --key <32 hex>
-python tools/ble_client.py jog    LSF-1A2B 1500 --key <32 hex>   # raw pulse (µs), held until release
+python tools/ble_client.py jog    LSF-1A2B 1500 --key <32 hex>   # raw pulse (µs), held for 3 s at most
 ```
 
 ### Unit tests

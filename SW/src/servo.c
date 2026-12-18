@@ -3,6 +3,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
 
 #define SERVO_NODE DT_ALIAS(servo0)
@@ -20,7 +21,46 @@ BUILD_ASSERT(HOME_US >= MIN_US && HOME_US <= MAX_US,
 /* Long enough for a full 153 deg swing of an SG90 (about 0.3 s) plus margin. */
 #define HOME_HOLD_MS 700
 
+/* Watchdog: a pulse held this long is stopped, whoever set it. The servo
+ * can't report its position, so this is what keeps a stalled SG90 (blocked
+ * toggle, bad calibration, a hold mode, a forgotten jog) from cooking. Above
+ * the 3 s travel_ms maximum, so a normal flip never trips it. */
+#define HOLD_MAX_MS 3000
+
 static uint32_t current_us;
+static int64_t set_ms;
+static K_MUTEX_DEFINE(lock);
+
+static servo_listener_t release_listener;
+
+static void hold_expired(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(hold_work, hold_expired);
+
+static void hold_expired(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	bool released = false;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	/* A new pulse set while this was waiting for the lock rearmed it. */
+	if (current_us != 0 && k_uptime_get() - set_ms >= HOLD_MAX_MS &&
+	    pwm_set_pulse_dt(&servo, 0) == 0) {
+		printk("servo: held %u us for %d ms, released\n", current_us, HOLD_MAX_MS);
+		current_us = 0;
+		released = true;
+	}
+	k_mutex_unlock(&lock);
+
+	/* Outside the lock: the listener may read the servo state. */
+	if (released && release_listener) {
+		release_listener();
+	}
+}
+
+void servo_set_release_listener(servo_listener_t cb)
+{
+	release_listener = cb;
+}
 
 uint32_t servo_min_us(void)
 {
@@ -64,22 +104,30 @@ int servo_init(void)
 int servo_set_us(uint32_t *us)
 {
 	uint32_t clamped = CLAMP(*us, MIN_US, MAX_US);
+
+	k_mutex_lock(&lock, K_FOREVER);
 	int err = pwm_set_pulse_dt(&servo, PWM_USEC(clamped));
 
 	if (err == 0) {
 		current_us = clamped;
+		set_ms = k_uptime_get();
 		*us = clamped;
+		k_work_reschedule(&hold_work, K_MSEC(HOLD_MAX_MS));
 	}
+	k_mutex_unlock(&lock);
 	return err;
 }
 
 int servo_off(void)
 {
+	k_mutex_lock(&lock, K_FOREVER);
 	int err = pwm_set_pulse_dt(&servo, 0);
 
 	if (err == 0) {
 		current_us = 0;
+		k_work_cancel_delayable(&hold_work);
 	}
+	k_mutex_unlock(&lock);
 	return err;
 }
 

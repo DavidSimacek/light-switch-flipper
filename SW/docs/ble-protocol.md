@@ -92,7 +92,7 @@ mac     = HMAC-SHA256(key[slot], nonce ‖ all bytes before mac)[0:8]
 | 15 | bond count |
 | 16 | u16 firmware version (major << 8 \| minor) |
 
-A STATE event is pushed to every authenticated connection when an action starts and when it ends.
+A STATE event is pushed to every authenticated connection when an action starts and when it ends, after a JOG (after its response), and when the 3 s hold watchdog releases the servo.
 
 **MOTION** (17 bytes): eight u16 values, then a u8:
 - `on_us`, `off_us`, `idle_us`: positions.
@@ -107,7 +107,7 @@ Validation:
 - `kick_ms` ≤ 2000, travel and return ≤ 3000.
 - All positions are within the 600–2400 µs clamp.
 
-Warn the user about the hold modes at an end point: the SG90 can stall against the toggle, which draws more than the 600 mA HLK-PM01 can supply, and it blocks hand use.
+Hold modes and JOG hold for 3 s at most: the firmware releases (limp) any position held longer, at idle too, because the servo can't report whether it got there. A STATE event is pushed when that happens. Even so, warn the user about the hold modes at an end point: the SG90 can stall against the toggle, which draws more than the 600 mA HLK-PM01 can supply, and it blocks hand use.
 
 **SCHED** (5 bytes): `enabled u8 | days u8 (bit 0 = Mon … bit 6 = Sun) | hour | minute | action (1 ON / 2 OFF)`. Times are local, using the TZ from `SET_TIME`.
 
