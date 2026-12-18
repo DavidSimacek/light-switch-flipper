@@ -10,8 +10,9 @@
  * Autonomous actions. Wakes at every wall-clock minute while the clock is
  * valid and runs the entries matching the local weekday, hour and minute.
  * An action missed because the clock was invalid (or the device was off) is
- * skipped, never replayed late. Each entry fires at most once per 90 min, so
- * the repeated hour when DST ends does not flip the switch twice.
+ * skipped, never replayed late. An unchanged entry fires at most once per
+ * 90 min, so the repeated hour when DST ends does not flip the switch twice;
+ * giving it another time or action lifts that at once.
  */
 
 void scheduler_init(void);

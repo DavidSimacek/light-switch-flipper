@@ -115,7 +115,7 @@ Hold modes and JOG hold for 3 s at most: the firmware releases (limp) any positi
 How the device runs the schedule:
 - Schedules run autonomously, but only while the clock is valid. After a power cut they are paused until the next `SET_TIME`.
 - Actions missed while paused are skipped, not replayed.
-- Each entry fires at most once per 90 min, so the repeated hour when DST ends doesn't flip twice.
+- An unchanged entry fires at most once per 90 min, so the repeated hour when DST ends doesn't flip twice. An entry set to another time or action isn't held back.
 
 ### Event log
 

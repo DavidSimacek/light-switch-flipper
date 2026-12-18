@@ -16,12 +16,24 @@
 
 static struct k_work_delayable tick_work;
 static int64_t last_fired[SCHED_MAX];
+static struct sched_entry fired_entry[SCHED_MAX]; /* as it was when it fired */
 static bool synced;
 
 bool scheduler_entry_due(const struct sched_entry *e, const struct civil_time *lt)
 {
 	return e->enabled && (e->days & BIT(lt->wday)) && e->hour == lt->hour &&
 	       e->minute == lt->minute;
+}
+
+/* The entry already ran for this wall-clock time: DST end repeats the hour, a
+ * sync can step the clock back. An entry edited to another time or action is
+ * a new one and must run, however recently the old one did. */
+static bool already_fired(int i, const struct sched_entry *e, int64_t now)
+{
+	const struct sched_entry *f = &fired_entry[i];
+
+	return last_fired[i] != 0 && now - last_fired[i] < REFIRE_GUARD_S &&
+	       e->hour == f->hour && e->minute == f->minute && e->action == f->action;
 }
 
 /* At the first sync after boot: log the entries that fell due while the
@@ -88,8 +100,7 @@ static void tick(struct k_work *work)
 		struct sched_entry e;
 
 		(void)config_get_sched(i, &e);
-		if (scheduler_entry_due(&e, &lt) &&
-		    (last_fired[i] == 0 || now - last_fired[i] >= REFIRE_GUARD_S)) {
+		if (scheduler_entry_due(&e, &lt) && !already_fired(i, &e, now)) {
 			due = i;
 		}
 	}
@@ -113,6 +124,7 @@ static void tick(struct k_work *work)
 			(void)config_get_sched(i, &o);
 			if (scheduler_entry_due(&o, &lt)) {
 				last_fired[i] = now;
+				fired_entry[i] = o;
 			}
 		}
 	}

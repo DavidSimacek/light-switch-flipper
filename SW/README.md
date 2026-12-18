@@ -288,3 +288,9 @@ flash simulator:
 ```bash
 west build -p always -b native_sim -d build-evlog tests/evlog -t run
 ```
+
+The scheduler (edited entries, DST end) runs on `native_sim` too:
+
+```bash
+west build -p always -b native_sim -d build-sched tests/sched -t run
+```
