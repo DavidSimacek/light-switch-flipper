@@ -27,7 +27,7 @@
  *   version is higher than the running one;
  * - "test" of an image already in slot 1: after an update, slot 1 holds the
  *   previous version (that's what rollback needs). Once the new image is
- *   confirmed it isn't needed any more, so erase it.
+ *   confirmed it isn't needed any more, so erase it, whatever its version.
  */
 
 static int running_version(struct image_version *ver)
@@ -89,16 +89,17 @@ SYS_INIT(fbl_hooks_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 /* Only on a confirmed image: until then slot 1 is the way back. */
 static void drop_old_image(void)
 {
-	struct image_version cur, old;
+	struct image_version old;
 	int err;
 
 	/* Nothing complete in slot 1 (empty, or an upload in progress). */
-	if (img_mgmt_read_info(SLOT_UPDATE, &old, NULL, NULL) != 0 ||
-	    running_version(&cur) != 0) {
+	if (img_mgmt_read_info(SLOT_UPDATE, &old, NULL, NULL) != 0) {
 		return;
 	}
-	/* A newer image waiting to be tested stays. */
-	if (img_mgmt_vercmp(&old, &cur) > 0) {
+	/* An image marked for test (the next update) stays. Anything else in
+	 * slot 1 is the image we came from: erase it even if it is newer, which
+	 * it is after a one-off downgrade, so it can't be started again. */
+	if (img_mgmt_state_flags(SLOT_UPDATE) & IMG_MGMT_STATE_F_PENDING) {
 		return;
 	}
 
