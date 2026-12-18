@@ -94,7 +94,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 delay(3_000)
                 continue
             }
-            val gatt = LsfGatt(app, adapter.getRemoteDevice(saved.address))
+            // Say "random" explicitly: without a bond Android may assume a public
+            // address and never find the device (it uses a static random one).
+            val gatt = LsfGatt(app, adapter.getRemoteLeDevice(saved.address, BluetoothDevice.ADDRESS_TYPE_RANDOM))
             try {
                 _ui.update { it.copy(link = Link.Connecting) }
                 gatt.connect()
